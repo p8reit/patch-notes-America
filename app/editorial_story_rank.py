@@ -1,0 +1,48 @@
+"""Conservative, deterministic story grouping; scores are editorial hints."""
+from datetime import datetime, timezone, timedelta
+from urllib.parse import urlsplit
+import re
+
+STOP = set("the a an and or of for to in on at with by from is are was were as new how why what after before about says said will has have".split())
+
+
+def tokens(title):
+    return {word for word in re.findall(r"[a-z0-9]+",title.lower()) if len(word)>2 and word not in STOP}
+
+
+def similar(a,b):
+    left,right = tokens(a),tokens(b)
+    return len(left & right)>=3 and len(left & right)/len(left | right)>=0.6 if left and right else False
+
+
+def rank_stories(items, now=None):
+    now = now or datetime.now(timezone.utc)
+    eligible = []
+    for item in items:
+        p = item["payload"]
+        try:
+            stamp = datetime.fromisoformat(p["published_at"] or item["first_seen"])
+            if not now-timedelta(days=14)<=stamp<=now+timedelta(days=1):
+                continue
+        except (ValueError,TypeError):
+            continue
+        eligible.append(item)
+    eligible.sort(key=lambda i:(i["payload"].get("published_at") or "",i["id"]),reverse=True)
+    groups = []
+    # Match only the anchor, not transitive chains of weak similarities.
+    for item in eligible[:1000]:
+        p = item["payload"]
+        group = next((g for g in groups if g[0]["payload"]["category"]==p["category"]
+                      and similar(g[0]["payload"]["title"],p["title"])),None)
+        if group is None:
+            groups.append([item])
+        else:
+            group.append(item)
+    result=[]
+    for members in groups:
+        hosts = {urlsplit(i["payload"]["url"]).hostname for i in members}
+        anchor = members[0]
+        score = 10*min(len(hosts),4) + min(len(members),5)
+        result.append({"title":anchor["payload"]["title"],"category":anchor["payload"]["category"],
+                       "members":members,"score":score,"domains":len(hosts)})
+    return sorted(result,key=lambda g:(-g["score"],g["title"]))

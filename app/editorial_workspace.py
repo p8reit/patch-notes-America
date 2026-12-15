@@ -17,6 +17,8 @@ from app.editorial_scheduler import WritingQueue, scheduled_time, EASTERN
 from datetime import datetime
 from app.editorial_discovery_worker import DiscoveryWorker
 from app.editorial_evidence import EvidenceWorker
+from app.editorial_story_selection import StorySelection
+from app.editorial_story_rank import rank_stories
 
 MAX_BODY = 2_000_000
 
@@ -48,6 +50,7 @@ class Workspace:
         self.queue = WritingQueue(root / 'writing.sqlite3', self.store, writer)
         self.discovery = DiscoveryWorker(root / 'discovery.sqlite3', self.inbox)
         self.evidence = EvidenceWorker(root / 'evidence.sqlite3', self.inbox)
+        self.selection = StorySelection(self.inbox)
 
     def page(self, episode_id="", message="", submitted=None):
         h = ['<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">',
@@ -83,6 +86,15 @@ class Workspace:
             h.append(f'<p>{esc(run["day"])} · {esc(run["status"])} · {run["count"]} candidates · {esc(run["detail"])}</p>')
         checked = " checked" if self.evidence.enabled() else ""
         h.append(form(self.token, "evidence_policy", f'<label><input type="checkbox" name="enabled" value="yes"{checked}> Automatically collect selected article evidence</label><button>Save evidence policy</button>'))
+        selection = self.selection.policy()
+        checked = " checked" if selection["enabled"] else ""
+        h.append(form(self.token, "selection_policy", f'<label><input type="checkbox" name="enabled" value="yes"{checked}> Automatically select stories for evidence collection</label><label>Daily story limit<input type="number" name="limit" min="1" max="10" value="{selection["daily_limit"]}" required></label><label>Minimum distinct hostnames<input type="number" name="domains" min="1" max="5" value="{selection["min_domains"]}" required></label><button>Save selection policy</button>'))
+        h.append('<h3>Heuristic story groups</h3><p>Scores reflect coverage, not truth or independent corroboration.</p>')
+        for group in rank_stories(self.inbox.list())[:20]:
+            h.append(f'<details><summary>{esc(group["title"])} · {group["domains"]} hosts · score {group["score"]}</summary>')
+            for member in group["members"]:
+                h.append(f'<p>{esc(member["payload"]["title"])} · {esc(member["payload"]["source"])} · {esc(member["status"])}</p>')
+            h.append('</details>')
         evidence = self.evidence.records()
         candidates = self.inbox.list()
         if not candidates:
@@ -149,6 +161,9 @@ class Workspace:
         if not secrets.compare_digest(fields.get("token", ""), self.token):
             raise PermissionError("Invalid request token")
         action = fields["action"]
+        if action == "selection_policy":
+            self.selection.configure(fields.get("enabled") == "yes", int(fields["limit"]), int(fields["domains"]))
+            return "", "Story selection policy saved."
         if action == "evidence_policy":
             self.evidence.configure(fields.get("enabled") == "yes")
             return "", "Evidence policy saved."
@@ -295,6 +310,7 @@ def main():
         print(f"Editorial Lab: http://127.0.0.1:{args.port}", flush=True)
         workspace.discovery.start()
         workspace.evidence.start()
+        workspace.selection.start()
         if workspace.writer is not None:
             workspace.queue.start()
         try:
@@ -303,6 +319,7 @@ def main():
             workspace.queue.stop.set()
             workspace.discovery.stop.set()
             workspace.evidence.stop.set()
+            workspace.selection.stop.set()
 
 
 if __name__ == "__main__":

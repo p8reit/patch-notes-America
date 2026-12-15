@@ -517,3 +517,7 @@ The local lab runs an optional daily feed discovery worker, persisting policy an
 ### Article evidence collection
 
 An opt-in worker retrieves selected candidate articles through the existing restricted HTTPS transport, extracts bounded text and persists evidence and failures in evidence.sqlite3. Evidence remains unverified. See [article evidence](editorial-evidence.md).
+
+### Heuristic story selection
+
+Optional daily-budgeted candidate grouping and selection admits related articles for evidence collection, without granting research approval. See [story selection](editorial-story-selection.md).
