@@ -12,6 +12,7 @@ from app.editorial_candidates import CandidateInbox
 from app.editorial_research import validate_dossier
 from app.editorial_store import EditorialStore, snapshot
 from app.editorial_workflow import Stage, Revision
+from app.editorial_local_writer import LocalWriter, generate_script, generate_research
 
 MAX_BODY = 2_000_000
 
@@ -33,7 +34,8 @@ def form(token, action, body):
 
 
 class Workspace:
-    def __init__(self, root: Path):
+    def __init__(self, root: Path, writer=None):
+        self.writer = writer
         self.store = EditorialStore(root / "editorial.sqlite3")
         self.inbox = CandidateInbox(root / "candidates.sqlite3")
         self.store.initialize()
@@ -79,6 +81,12 @@ class Workspace:
                     h.append('<p>Approve research before preparing a script.</p>')
                     continue
                 fields = hidden("id", episode_id) + hidden("stage", stage) + hidden("version", record["version"])
+                if self.writer is not None:
+                    if stage == "research":
+                        source_input = '<label>Source excerpts JSON<textarea name="sources" rows="5" required></textarea></label>'
+                        h.append(form(self.token, "generate", fields + source_input + '<button>Generate research locally</button>'))
+                    else:
+                        h.append(form(self.token, "generate", fields + '<label>Target minutes<input type="number" name="minutes" min="2" max="60" value="25" required></label><button>Generate script locally</button>'))
                 if payload is not None:
                     h.append(f'<details open><summary>Current reviewed document</summary><pre>{esc(pretty(payload))}</pre></details>')
                 value = pretty(payload) if payload is not None else ""
@@ -117,6 +125,14 @@ class Workspace:
         if stage not in (Stage.RESEARCH, Stage.SCRIPT):
             raise ValueError("Release approval is not enabled")
         version = int(fields["version"])
+        if action == "generate":
+            if self.writer is None:
+                raise ValueError("Local model is not configured")
+            if stage == Stage.RESEARCH:
+                generate_research(self.store, episode_id, version, json.loads(fields["sources"]), self.writer, self.writer.model)
+            else:
+                generate_script(self.store, episode_id, version, self.writer, self.writer.model, int(fields["minutes"]))
+            return episode_id, "Local AI draft saved; human approval required."
         if action == "revise":
             doc = json.loads(fields["document"])
             if stage == Stage.RESEARCH:
@@ -188,7 +204,7 @@ def handler_for(workspace, port):
                 self.send_error(403)
                 return
             except (ValueError, KeyError, TypeError) as exc:
-                episode = fields.get("id", "") if fields.get("action") in ("revise", "approve") else ""
+                episode = fields.get("id", "") if fields.get("action") in ("revise", "approve", "generate") else ""
                 try:
                     self.send_page(workspace.page(episode, str(exc), fields), 400)
                 except KeyError:
@@ -206,10 +222,12 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--data", type=Path, required=True)
     parser.add_argument("--port", type=int, default=8095)
+    parser.add_argument("--model", default="")
+    parser.add_argument("--ollama-url", default="http://127.0.0.1:11434/api/chat")
     args = parser.parse_args()
     if not 1024 <= args.port <= 65535:
         parser.error("Choose an unprivileged TCP port")
-    workspace = Workspace(args.data)
+    workspace = Workspace(args.data, LocalWriter(args.model, args.ollama_url) if args.model else None)
     with ThreadingHTTPServer(("127.0.0.1", args.port), handler_for(workspace, args.port)) as server:
         print(f"Editorial Lab: http://127.0.0.1:{args.port}", flush=True)
         server.serve_forever()

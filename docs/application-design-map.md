@@ -499,3 +499,7 @@ Configured RSS/Atom discovery produces unverified candidates. An isolated candid
 ### Local browser editorial lab
 
 An isolated loopback-only standard-library HTTP workspace provides candidate import and decisions, episode creation, research/script editing, revision review and human confirmation using the existing editorial stores. It is a trusted single-user development interface, not a production authentication boundary. Existing studio routes remain unchanged. See [browser lab](editorial-browser-lab.md).
+
+### Local editorial generation
+
+The optional loopback Ollama adapter in the browser lab generates research drafts from supplied excerpts and Hotfix scripts from approved research. Validated model JSON is saved directly as an unapproved editorial revision with optimistic concurrency checks. No production rendering or deployment changes. See [local writer](editorial-local-writer.md).
