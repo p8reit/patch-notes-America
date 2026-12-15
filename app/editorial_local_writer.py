@@ -32,8 +32,7 @@ class LocalWriter:
         self.lock = Lock()
 
     def __call__(self, prompt):
-        if not self.lock.acquire(blocking=False):
-            raise ValueError("Local writer is busy; retry after it completes")
+        self.lock.acquire()
         try:
             data = json.dumps({
                 "model": self.model, "stream": False, "format": "json",

@@ -21,6 +21,8 @@ from app.editorial_story_selection import StorySelection
 from app.editorial_story_rank import rank_stories
 from app.editorial_research_worker import ResearchWorker
 from app.editorial_verification_worker import VerificationWorker
+from app.editorial_feedback import FeedbackQueue
+from threading import RLock
 
 MAX_BODY = 2_000_000
 
@@ -55,6 +57,9 @@ class Workspace:
         self.selection = StorySelection(self.inbox)
         self.research = ResearchWorker(root / 'research.sqlite3', self.inbox, self.evidence, self.store, writer)
         self.verification = VerificationWorker(root / 'verification.sqlite3', self.store, writer)
+        self.feedback = FeedbackQueue(root / 'feedback.sqlite3', self.store, writer)
+        self.mutation_lock = RLock()
+        self.verification.skip_episode = self.feedback.pending
 
     def page(self, episode_id="", message="", submitted=None):
         h = ['<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">',
@@ -140,6 +145,10 @@ class Workspace:
             record = snapshot(self.store.get(episode_id))
             h.append(f'<section><h2>{esc(record["title"])}</h2><p>Record version {record["version"]}</p>')
             approved = {a["revision"]["stage"] for a in record["approvals"]}
+            for job in self.feedback.records(episode_id):
+                h.append(f'<p>Editorial feedback · {esc(job["stage"])} · {esc(job["status"])} · {esc(job["detail"])}</p><pre>{esc(job["feedback"])}</pre>')
+                if job["status"]=="queued":
+                    h.append(form(self.token,"cancel_feedback",hidden("job",job["id"])+'<button>Cancel feedback</button>'))
             for stage in ("research", "script"):
                 revision = next((r for r in record["revisions"] if r["stage"] == stage), None)
                 payload = record["payloads"].get(stage)
@@ -154,11 +163,16 @@ class Workspace:
                         h.append(form(self.token, "generate", fields + source_input + '<button>Generate research locally</button>'))
                     else:
                         h.append(form(self.token, "schedule", fields + '<label>Target minutes<input type="number" name="minutes" min="2" max="60" value="25" required></label><label>Start time (Eastern; blank = now)<input type="datetime-local" name="due"></label><button>Schedule script generation</button>'))
+                if revision and self.writer is not None:
+                    value = submitted.get("feedback","") if submitted and submitted.get("action")=="feedback" and submitted.get("stage")==stage else ""
+                    h.append(form(self.token,"feedback",fields+f'<label>Editorial change request<textarea name="feedback" rows="4" maxlength="4000" required>{esc(value)}</textarea></label><button>Request AI revision</button>'))
                 if stage == "script" and revision:
                     reports = [r for r in self.verification.records() if r["episode"] == episode_id and r["revision"] == revision["number"]]
                     if reports:
                         report = reports[0]
                         h.append(f'<p>AI consistency review: {esc(report["status"])} · {esc(report["detail"])}</p>')
+                        if report["status"] in ("failed","interrupted"):
+                            h.append(form(self.token,"retry_verification",fields+hidden("revision",revision["number"])+'<button>Retry verification</button>'))
                         if report["report"]:
                             h.append(f'<details><summary>Verification findings</summary><pre>{esc(pretty(json.loads(report["report"])))}</pre></details>')
                     elif self.verification.enabled():
@@ -169,7 +183,12 @@ class Workspace:
                 if submitted and submitted.get("action") == "revise" and submitted.get("stage") == stage:
                     value = submitted.get("document", value)
                 h.append(form(self.token, "revise", fields + f'<label>{stage.title()} JSON<textarea name="document" rows="12" required>{esc(value)}</textarea></label><button>Save revision</button>'))
-                if revision and stage not in approved:
+                ready = not self.feedback.pending(episode_id)
+                if stage=="script" and revision and self.verification.enabled():
+                    ready = ready and self.verification.ready(episode_id,Revision(Stage.SCRIPT,revision["digest"],revision["number"]))
+                if revision and stage not in approved and not ready:
+                    h.append('<p>Approval held: editorial feedback or required script verification is outstanding.</p>')
+                if revision and stage not in approved and ready:
                     body = fields + hidden("revision", revision["number"]) + hidden("digest", revision["digest"])
                     body += f'<p>Revision {revision["number"]} · SHA-256 <small>{esc(revision["digest"])}</small></p><label><input type="checkbox" name="confirm" value="yes" required> I have reviewed this exact document and approve it.</label><button>Approve {stage}</button>'
                     h.append(form(self.token, "approve", body))
@@ -180,9 +199,16 @@ class Workspace:
         return "".join(h)
 
     def apply(self, fields):
+        with self.mutation_lock:
+            return self._apply(fields)
+
+    def _apply(self, fields):
         if not secrets.compare_digest(fields.get("token", ""), self.token):
             raise PermissionError("Invalid request token")
         action = fields["action"]
+        if action == "cancel_feedback":
+            self.feedback.cancel(fields["job"])
+            return "", "Feedback cancelled."
         if action == "verification_policy":
             self.verification.configure(fields.get("enabled") == "yes")
             return "", "Verification policy saved."
@@ -229,6 +255,16 @@ class Workspace:
         if stage not in (Stage.RESEARCH, Stage.SCRIPT):
             raise ValueError("Release approval is not enabled")
         version = int(fields["version"])
+        if action == "feedback":
+            self.feedback.enqueue(episode_id,version,stage,fields["feedback"])
+            return episode_id, "Editorial revision queued."
+        if action == "retry_verification":
+            episode,state,_ = self.store.get(episode_id)
+            current = state.current(Stage.SCRIPT)
+            if stage != Stage.SCRIPT or episode["version"]!=version or current is None or current.number!=int(fields["revision"]) or state.approved(Stage.SCRIPT):
+                raise ValueError("Reload the current unapproved script")
+            self.verification.retry(episode_id,current.number)
+            return episode_id,"Verification queued for retry."
         if action == "schedule":
             if stage != Stage.SCRIPT:
                 raise ValueError("Only scripts can be scheduled")
@@ -254,6 +290,10 @@ class Workspace:
             if fields.get("confirm") != "yes":
                 raise ValueError("Explicit review confirmation required")
             expected = Revision(stage, fields["digest"], int(fields["revision"]))
+            if self.feedback.pending(episode_id):
+                raise ValueError("Wait for pending editorial feedback")
+            if stage==Stage.SCRIPT and self.verification.enabled() and not self.verification.ready(episode_id,expected):
+                raise ValueError("Current script needs a completed verification without blocking findings")
             self.store.approve(episode_id, stage, expected, getpass.getuser(), version)
             return episode_id, "Exact revision approved."
         raise ValueError("Unknown action")
@@ -313,7 +353,7 @@ def handler_for(workspace, port):
                 self.send_error(403)
                 return
             except (ValueError, KeyError, TypeError) as exc:
-                episode = fields.get("id", "") if fields.get("action") in ("revise", "approve", "generate", "schedule") else ""
+                episode = fields.get("id", "") if fields.get("action") in ("revise", "approve", "generate", "schedule", "feedback", "retry_verification") else ""
                 try:
                     self.send_page(workspace.page(episode, str(exc), fields), 400)
                 except KeyError:
@@ -346,6 +386,7 @@ def main():
             workspace.queue.start()
             workspace.research.start()
             workspace.verification.start()
+            workspace.feedback.start()
         try:
             server.serve_forever()
         finally:
@@ -355,6 +396,7 @@ def main():
             workspace.selection.stop.set()
             workspace.research.stop.set()
             workspace.verification.stop.set()
+            workspace.feedback.stop.set()
 
 
 if __name__ == "__main__":

@@ -13,6 +13,7 @@ class VerificationWorker:
     def __init__(self,path,store,writer):
         self.path,self.store,self.writer=path,store,writer
         self.stop=Event()
+        self.skip_episode=lambda episode_id: False
         with closing(self.connect()) as conn, conn:
             conn.execute("CREATE TABLE IF NOT EXISTS verification_policy (id INTEGER PRIMARY KEY CHECK(id=1),enabled INTEGER NOT NULL)")
             conn.execute("INSERT OR IGNORE INTO verification_policy VALUES (1,0)")
@@ -37,12 +38,28 @@ class VerificationWorker:
         with closing(self.connect()) as conn:
             return [dict(row) for row in conn.execute("SELECT * FROM verification_job ORDER BY rowid DESC")]
 
+    def ready(self,episode_id,revision):
+        """Browser readiness requires the exact current revision and a clean report."""
+        with closing(self.connect()) as conn:
+            row=conn.execute("SELECT * FROM verification_job WHERE episode=? AND revision=?",
+                             (episode_id,revision.number)).fetchone()
+        if row is None or row["status"]!="reviewed" or not row["report"]:
+            return False
+        report=json.loads(row["report"])
+        return report.get("script_revision")==revision.number and report.get("script_digest")==revision.digest
+
+    def retry(self,episode_id,revision):
+        with closing(self.connect()) as conn,conn:
+            if not conn.execute("DELETE FROM verification_job WHERE episode=? AND revision=? AND status IN ('failed','interrupted')",
+                                (episode_id,revision)).rowcount:
+                raise ValueError("Only failed or interrupted reviews can be retried")
+
     def tick(self):
         if self.writer is None or not self.enabled():
             return False
         for episode,state,_ in self.store.list():
             revision=state.current(Stage.SCRIPT)
-            if revision is None or state.approved(Stage.SCRIPT):
+            if revision is None or state.approved(Stage.SCRIPT) or self.skip_episode(episode["id"]):
                 continue
             with closing(self.connect()) as conn, conn:
                 conn.execute("BEGIN IMMEDIATE")

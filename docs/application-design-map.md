@@ -529,3 +529,7 @@ An optional worker connects persisted automatic story selections and collected e
 ### Model-assisted script consistency review
 
 An optional worker checks unapproved scripts against approved research, makes bounded corrections, persists revision-linked reports and leaves human approval unchanged. See [verification](editorial-verification.md).
+
+### Editorial feedback and approval readiness
+
+Persistent editor-requested revision jobs use the local writer and optimistic version checks. The lab browser holds approval during pending feedback and, when verification is enabled, requires a reviewed report for the exact current script. See [editorial feedback](editorial-feedback.md).
