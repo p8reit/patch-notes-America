@@ -1,0 +1,46 @@
+import pytest
+from app.editorial_candidates import CandidateInbox
+from app.editorial_discovery_worker import DiscoveryWorker
+from app.editorial_scheduler import scheduled_time
+
+FEEDS = [{"name":"Test","category":"engineering","url":"https://example.org/rss"}]
+RSS = b'<rss><channel><item><title>Report</title><link>https://example.org/report</link></item></channel></rss>'
+
+
+def test_daily_discovery(tmp_path):
+    inbox = CandidateInbox(tmp_path / "candidates.sqlite3")
+    inbox.initialize()
+    worker = DiscoveryWorker(tmp_path / "discovery.sqlite3", inbox, lambda _: RSS)
+    now = scheduled_time("2026-12-15T03:00")
+    assert not worker.tick(now)
+    worker.configure(True,"02:00",FEEDS)
+    assert not worker.tick(scheduled_time("2026-12-15T01:00"))
+    assert worker.tick(now)
+    assert len(inbox.list()) == 1
+    assert worker.history()[0]["status"] == "completed"
+    reopened = DiscoveryWorker(worker.path,inbox,lambda _: RSS)
+    assert not reopened.tick(now)
+    assert reopened.tick(scheduled_time("2026-12-16T03:00"))
+    assert len(inbox.list()) == 1
+
+
+def test_partial_failure(tmp_path):
+    inbox = CandidateInbox(tmp_path / "candidates.sqlite3")
+    inbox.initialize()
+    def fetch(url):
+        if url.endswith("bad"):
+            raise OSError("offline")
+        return RSS
+    worker = DiscoveryWorker(tmp_path / "discovery.sqlite3",inbox,fetch)
+    worker.configure(True,"02:00",FEEDS + [{"name":"Bad","category":"tech","url":"https://example.org/bad"}])
+    worker.tick(scheduled_time("2026-12-15T03:00"))
+    assert worker.history()[0]["status"] == "partial"
+    assert len(inbox.list()) == 1
+
+
+def test_invalid_feed(tmp_path):
+    inbox = CandidateInbox(tmp_path / "candidates.sqlite3")
+    inbox.initialize()
+    worker = DiscoveryWorker(tmp_path / "discovery.sqlite3",inbox)
+    with pytest.raises(ValueError):
+        worker.configure(True,"02:00",[{"name":"Bad","category":"tech","url":"http://localhost/rss"}])

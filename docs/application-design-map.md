@@ -509,3 +509,7 @@ The optional loopback Ollama adapter in the browser lab generates research draft
 The local lab has a separate durable writing queue with Eastern-time one-shot schedules, serialized local model execution, stale revision rejection and explicit interrupted-job handling. See [scheduler](editorial-scheduler.md). Existing production queues are unchanged.
 
 The writing queue also stores an opt-in recurring weekday/start-time policy. A reconciliation pass admits approved research without scripts once per editorial version, preserving manual jobs and terminal decisions. This is not yet recurring story creation or cross-service GPU coordination.
+
+### Scheduled discovery
+
+The local lab runs an optional daily feed discovery worker, persisting policy and run history in discovery.sqlite3 and importing candidates directly into the inbox. Discovery requires no AI or GPU. See [scheduled discovery](editorial-discovery-worker.md).

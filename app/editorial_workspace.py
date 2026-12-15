@@ -15,6 +15,7 @@ from app.editorial_workflow import Stage, Revision
 from app.editorial_local_writer import LocalWriter, generate_script, generate_research
 from app.editorial_scheduler import WritingQueue, scheduled_time, EASTERN
 from datetime import datetime
+from app.editorial_discovery_worker import DiscoveryWorker
 
 MAX_BODY = 2_000_000
 
@@ -44,6 +45,7 @@ class Workspace:
         self.inbox.initialize()
         self.token = secrets.token_urlsafe(32)
         self.queue = WritingQueue(root / 'writing.sqlite3', self.store, writer)
+        self.discovery = DiscoveryWorker(root / 'discovery.sqlite3', self.inbox)
 
     def page(self, episode_id="", message="", submitted=None):
         h = ['<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">',
@@ -70,6 +72,13 @@ class Workspace:
             if job["status"] == "queued":
                 h.append(form(self.token, "cancel_job", hidden("job", job["id"]) + '<button>Cancel scheduled job</button>'))
         h.append('</section><section><h2>Story inbox</h2>')
+        policy = self.discovery.policy()
+        checked = " checked" if policy["enabled"] else ""
+        body = f'<label><input type="checkbox" name="enabled" value="yes"{checked}> Daily automatic discovery</label><label>Start time (Eastern)<input type="time" name="clock" required value="{esc(policy["clock"])}"></label>'
+        body += f'<label>Feeds (JSON configuration, name/category/url)<textarea name="feeds" rows="6">{esc(pretty(policy["feeds"]))}</textarea></label><button>Save discovery policy</button>'
+        h.append(form(self.token, "discovery_policy", body))
+        for run in self.discovery.history():
+            h.append(f'<p>{esc(run["day"])} · {esc(run["status"])} · {run["count"]} candidates · {esc(run["detail"])}</p>')
         candidates = self.inbox.list()
         if not candidates:
             h.append('<p>No candidates yet. Import discovery JSON below.</p>')
@@ -128,6 +137,9 @@ class Workspace:
         if not secrets.compare_digest(fields.get("token", ""), self.token):
             raise PermissionError("Invalid request token")
         action = fields["action"]
+        if action == "discovery_policy":
+            self.discovery.configure(fields.get("enabled") == "yes", fields["clock"], json.loads(fields["feeds"]))
+            return "", "Discovery policy saved."
         if action == "writing_policy":
             days = [i for i in range(7) if fields.get(f"day{i}") == "yes"]
             self.queue.configure(fields.get("enabled") == "yes", days, fields["clock"], int(fields["minutes"]))
@@ -263,12 +275,14 @@ def main():
     workspace = Workspace(args.data, LocalWriter(args.model, args.ollama_url) if args.model else None)
     with ThreadingHTTPServer(("127.0.0.1", args.port), handler_for(workspace, args.port)) as server:
         print(f"Editorial Lab: http://127.0.0.1:{args.port}", flush=True)
+        workspace.discovery.start()
         if workspace.writer is not None:
             workspace.queue.start()
         try:
             server.serve_forever()
         finally:
             workspace.queue.stop.set()
+            workspace.discovery.stop.set()
 
 
 if __name__ == "__main__":
