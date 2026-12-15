@@ -13,6 +13,8 @@ from app.editorial_research import validate_dossier
 from app.editorial_store import EditorialStore, snapshot
 from app.editorial_workflow import Stage, Revision
 from app.editorial_local_writer import LocalWriter, generate_script, generate_research
+from app.editorial_scheduler import WritingQueue, scheduled_time, EASTERN
+from datetime import datetime
 
 MAX_BODY = 2_000_000
 
@@ -41,6 +43,7 @@ class Workspace:
         self.store.initialize()
         self.inbox.initialize()
         self.token = secrets.token_urlsafe(32)
+        self.queue = WritingQueue(root / 'writing.sqlite3', self.store, writer)
 
     def page(self, episode_id="", message="", submitted=None):
         h = ['<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">',
@@ -48,7 +51,14 @@ class Workspace:
              '<h1>Patch Notes America — Editorial Lab</h1><p>Local research and script review. Production and release are not connected.</p>']
         if message:
             h.append(f'<p role="status">{esc(message)}</p>')
-        h.append('<section><h2>Story inbox</h2>')
+        h.append('<section><h2>Scheduled writing</h2><p>Times are Eastern. Refresh to see progress.</p>')
+        for job in self.queue.list():
+            link = "/?" + urlencode({"episode": job["episode"]})
+            due = datetime.fromtimestamp(job["due"], EASTERN).isoformat()
+            h.append(f'<p><a href="{esc(link)}">Episode</a> · {esc(due)} · {esc(job["status"])} · {esc(job["detail"])}</p>')
+            if job["status"] == "queued":
+                h.append(form(self.token, "cancel_job", hidden("job", job["id"]) + '<button>Cancel scheduled job</button>'))
+        h.append('</section><section><h2>Story inbox</h2>')
         candidates = self.inbox.list()
         if not candidates:
             h.append('<p>No candidates yet. Import discovery JSON below.</p>')
@@ -86,7 +96,7 @@ class Workspace:
                         source_input = '<label>Source excerpts JSON<textarea name="sources" rows="5" required></textarea></label>'
                         h.append(form(self.token, "generate", fields + source_input + '<button>Generate research locally</button>'))
                     else:
-                        h.append(form(self.token, "generate", fields + '<label>Target minutes<input type="number" name="minutes" min="2" max="60" value="25" required></label><button>Generate script locally</button>'))
+                        h.append(form(self.token, "schedule", fields + '<label>Target minutes<input type="number" name="minutes" min="2" max="60" value="25" required></label><label>Start time (Eastern; blank = now)<input type="datetime-local" name="due"></label><button>Schedule script generation</button>'))
                 if payload is not None:
                     h.append(f'<details open><summary>Current reviewed document</summary><pre>{esc(pretty(payload))}</pre></details>')
                 value = pretty(payload) if payload is not None else ""
@@ -107,6 +117,9 @@ class Workspace:
         if not secrets.compare_digest(fields.get("token", ""), self.token):
             raise PermissionError("Invalid request token")
         action = fields["action"]
+        if action == "cancel_job":
+            self.queue.cancel(fields["job"])
+            return "", "Job cancelled."
         if action == "create":
             episode = snapshot(self.store.create(fields["title"]))
             return episode["id"], "Episode created."
@@ -125,6 +138,11 @@ class Workspace:
         if stage not in (Stage.RESEARCH, Stage.SCRIPT):
             raise ValueError("Release approval is not enabled")
         version = int(fields["version"])
+        if action == "schedule":
+            if stage != Stage.SCRIPT:
+                raise ValueError("Only scripts can be scheduled")
+            self.queue.enqueue(episode_id, version, int(fields["minutes"]), scheduled_time(fields.get("due", "")))
+            return episode_id, "Writing scheduled."
         if action == "generate":
             if self.writer is None:
                 raise ValueError("Local model is not configured")
@@ -204,7 +222,7 @@ def handler_for(workspace, port):
                 self.send_error(403)
                 return
             except (ValueError, KeyError, TypeError) as exc:
-                episode = fields.get("id", "") if fields.get("action") in ("revise", "approve", "generate") else ""
+                episode = fields.get("id", "") if fields.get("action") in ("revise", "approve", "generate", "schedule") else ""
                 try:
                     self.send_page(workspace.page(episode, str(exc), fields), 400)
                 except KeyError:
@@ -230,7 +248,12 @@ def main():
     workspace = Workspace(args.data, LocalWriter(args.model, args.ollama_url) if args.model else None)
     with ThreadingHTTPServer(("127.0.0.1", args.port), handler_for(workspace, args.port)) as server:
         print(f"Editorial Lab: http://127.0.0.1:{args.port}", flush=True)
-        server.serve_forever()
+        if workspace.writer is not None:
+            workspace.queue.start()
+        try:
+            server.serve_forever()
+        finally:
+            workspace.queue.stop.set()
 
 
 if __name__ == "__main__":

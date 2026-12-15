@@ -503,3 +503,7 @@ An isolated loopback-only standard-library HTTP workspace provides candidate imp
 ### Local editorial generation
 
 The optional loopback Ollama adapter in the browser lab generates research drafts from supplied excerpts and Hotfix scripts from approved research. Validated model JSON is saved directly as an unapproved editorial revision with optimistic concurrency checks. No production rendering or deployment changes. See [local writer](editorial-local-writer.md).
+
+### Scheduled editorial writing
+
+The local lab has a separate durable writing queue with Eastern-time one-shot schedules, serialized local model execution, stale revision rejection and explicit interrupted-job handling. See [scheduler](editorial-scheduler.md). Existing production queues are unchanged.
