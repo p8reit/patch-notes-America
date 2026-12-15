@@ -1,5 +1,6 @@
 """Bridge synchronous editorial workers to the existing production GPU queue."""
 import asyncio
+from contextvars import Context
 from threading import RLock, get_ident
 from urllib.parse import urlsplit
 
@@ -32,7 +33,9 @@ class SharedGPUWriter:
         with self.lock:
             if self.closed:
                 raise ValueError("Editorial inference is shutting down")
-            future = asyncio.run_coroutine_threadsafe(self.infer(prompt), self.loop)
+            # A caller may have inherited another job's context through to_thread.
+            # Always reserve a new editorial turn, never reuse its GPU ownership.
+            future = Context().run(asyncio.run_coroutine_threadsafe, self.infer(prompt), self.loop)
             self.pending.add(future)
             future.add_done_callback(self._finished)
         # Do not cancel an admitted GPU request from a worker thread.
