@@ -525,3 +525,7 @@ Optional daily-budgeted candidate grouping and selection admits related articles
 ### Autonomous research drafts
 
 An optional worker connects persisted automatic story selections and collected evidence to idempotent episode creation and the existing local research generator. Dossiers remain unapproved; no production integration. See [research worker](editorial-research-worker.md).
+
+### Model-assisted script consistency review
+
+An optional worker checks unapproved scripts against approved research, makes bounded corrections, persists revision-linked reports and leaves human approval unchanged. See [verification](editorial-verification.md).

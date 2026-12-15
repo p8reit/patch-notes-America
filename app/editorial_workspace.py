@@ -20,6 +20,7 @@ from app.editorial_evidence import EvidenceWorker
 from app.editorial_story_selection import StorySelection
 from app.editorial_story_rank import rank_stories
 from app.editorial_research_worker import ResearchWorker
+from app.editorial_verification_worker import VerificationWorker
 
 MAX_BODY = 2_000_000
 
@@ -53,6 +54,7 @@ class Workspace:
         self.evidence = EvidenceWorker(root / 'evidence.sqlite3', self.inbox)
         self.selection = StorySelection(self.inbox)
         self.research = ResearchWorker(root / 'research.sqlite3', self.inbox, self.evidence, self.store, writer)
+        self.verification = VerificationWorker(root / 'verification.sqlite3', self.store, writer)
 
     def page(self, episode_id="", message="", submitted=None):
         h = ['<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">',
@@ -61,6 +63,8 @@ class Workspace:
         if message:
             h.append(f'<p role="status">{esc(message)}</p>')
         h.append('<section><h2>Scheduled writing</h2><p>Times are Eastern. Refresh to see progress.</p>')
+        checked = " checked" if self.verification.enabled() else ""
+        h.append(form(self.token,"verification_policy",f'<label><input type="checkbox" name="enabled" value="yes"{checked}> Automatically review and correct scripts against approved research</label><button>Save verification policy</button>'))
         policy = self.queue.policy()
         checked = " checked" if policy["enabled"] else ""
         body = f'<label><input type="checkbox" name="enabled" value="yes"{checked}> Automatically schedule approved research</label>'
@@ -150,6 +154,15 @@ class Workspace:
                         h.append(form(self.token, "generate", fields + source_input + '<button>Generate research locally</button>'))
                     else:
                         h.append(form(self.token, "schedule", fields + '<label>Target minutes<input type="number" name="minutes" min="2" max="60" value="25" required></label><label>Start time (Eastern; blank = now)<input type="datetime-local" name="due"></label><button>Schedule script generation</button>'))
+                if stage == "script" and revision:
+                    reports = [r for r in self.verification.records() if r["episode"] == episode_id and r["revision"] == revision["number"]]
+                    if reports:
+                        report = reports[0]
+                        h.append(f'<p>AI consistency review: {esc(report["status"])} · {esc(report["detail"])}</p>')
+                        if report["report"]:
+                            h.append(f'<details><summary>Verification findings</summary><pre>{esc(pretty(json.loads(report["report"])))}</pre></details>')
+                    elif self.verification.enabled():
+                        h.append('<p>AI consistency review pending.</p>')
                 if payload is not None:
                     h.append(f'<details open><summary>Current reviewed document</summary><pre>{esc(pretty(payload))}</pre></details>')
                 value = pretty(payload) if payload is not None else ""
@@ -170,6 +183,9 @@ class Workspace:
         if not secrets.compare_digest(fields.get("token", ""), self.token):
             raise PermissionError("Invalid request token")
         action = fields["action"]
+        if action == "verification_policy":
+            self.verification.configure(fields.get("enabled") == "yes")
+            return "", "Verification policy saved."
         if action == "research_policy":
             self.research.configure(fields.get("enabled") == "yes")
             return "", "Research policy saved."
@@ -329,6 +345,7 @@ def main():
         if workspace.writer is not None:
             workspace.queue.start()
             workspace.research.start()
+            workspace.verification.start()
         try:
             server.serve_forever()
         finally:
@@ -337,6 +354,7 @@ def main():
             workspace.evidence.stop.set()
             workspace.selection.stop.set()
             workspace.research.stop.set()
+            workspace.verification.stop.set()
 
 
 if __name__ == "__main__":
