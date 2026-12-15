@@ -480,3 +480,14 @@ Clip prompts default to photography but allow explicit producer styles while
 retaining fictional-person and no-text constraints. Hosted cost, local memory,
 latency and face-quality limits are documented in README; target-GPU validation
 is distinct from mocked tests.
+
+## Editorial workflow foundation (development branch)
+
+The isolated editorial domain and SQLite event store provide episode identities,
+revision digests, ordered approval gates and historical events. Research dossier
+validation and versioned policy configuration are available independently of
+existing production routes. A local operator CLI supports research and script
+review; it cannot authorize a release. See [editorial storage](editorial-storage.md),
+[research dossiers](editorial-research.md) and [operator workflow](editorial-operator.md).
+The existing browser, render queues, storage paths and service contracts are
+unchanged. Browser integration and actual production orchestration remain future work.
