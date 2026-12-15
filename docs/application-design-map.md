@@ -491,3 +491,7 @@ review; it cannot authorize a release. See [editorial storage](editorial-storage
 [research dossiers](editorial-research.md) and [operator workflow](editorial-operator.md).
 The existing browser, render queues, storage paths and service contracts are
 unchanged. Browser integration and actual production orchestration remain future work.
+
+### Candidate discovery foundation
+
+Configured RSS/Atom discovery produces unverified candidates. An isolated candidate inbox stores discovery metadata and selection/dismissal decisions in a separate SQLite file. Research prompt helpers bind model-returned source metadata to supplied excerpts. These library components are not yet connected to the browser or an automated model workflow. See [discovery](editorial-discovery.md) and [candidate inbox](editorial-candidates.md).
