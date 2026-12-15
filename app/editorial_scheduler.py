@@ -1,6 +1,7 @@
 """Durable local writing queue. No production render integration."""
 from contextlib import closing, contextmanager
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
+import logging
 from pathlib import Path
 import sqlite3
 from threading import Event, Thread
@@ -32,6 +33,25 @@ def scheduled_time(value: str) -> float:
     return candidates.pop()
 
 
+def next_window(now: float, weekdays: str, clock: str) -> float:
+    """Next allowed Eastern start, or now if today's window has opened.
+
+    DST transition times that cannot be resolved are skipped.
+    """
+    local = datetime.fromtimestamp(now, EASTERN)
+    days = {int(day) for day in weekdays.split(",")}
+    for offset in range(8):
+        day = local.date() + timedelta(days=offset)
+        if day.weekday() not in days:
+            continue
+        try:
+            due = scheduled_time(f"{day.isoformat()}T{clock}")
+        except ValueError:
+            continue
+        return max(now, due)
+    raise ValueError("No valid writing window in the next eight days")
+
+
 class WritingQueue:
     def __init__(self, path: Path, store, writer):
         self.path, self.store, self.writer = Path(path), store, writer
@@ -46,6 +66,58 @@ class WritingQueue:
             )""")
             conn.execute("""CREATE UNIQUE INDEX IF NOT EXISTS one_active_job
                 ON writing_job(episode) WHERE status IN ('queued','running')""")
+
+            conn.execute("""CREATE TABLE IF NOT EXISTS writing_policy (
+                id INTEGER PRIMARY KEY CHECK(id=1), enabled INTEGER NOT NULL,
+                weekdays TEXT NOT NULL, clock TEXT NOT NULL, minutes INTEGER NOT NULL
+            )""")
+            conn.execute("INSERT OR IGNORE INTO writing_policy VALUES (1,0,'0,2,4','04:00',25)")
+
+    def policy(self):
+        with self.transaction() as conn:
+            return dict(conn.execute("SELECT * FROM writing_policy WHERE id=1").fetchone())
+
+    def configure(self, enabled, weekdays, clock, minutes):
+        days = sorted(set(int(day) for day in weekdays))
+        if not days or any(day not in range(7) for day in days):
+            raise ValueError("Select valid weekdays")
+        parsed = datetime.strptime(clock, "%H:%M")
+        if not 2 <= minutes <= 60:
+            raise ValueError("Target must be 2–60 minutes")
+        with self.transaction() as conn:
+            conn.execute("UPDATE writing_policy SET enabled=?,weekdays=?,clock=?,minutes=? WHERE id=1",
+                         (int(bool(enabled)), ",".join(map(str,days)), parsed.strftime("%H:%M"), minutes))
+
+    def reconcile(self, now=None):
+        """Queue each approved, unwritten episode once per editorial version.
+
+        Existing manual jobs, cancellations and failures are never overridden.
+        """
+        if self.writer is None:
+            return 0
+        policy = self.policy()
+        if not policy["enabled"]:
+            return 0
+        instant = scheduled_time("") if now is None else now
+        due = next_window(instant, policy["weekdays"], policy["clock"])
+        count = 0
+        for episode, state, _ in self.store.list():
+            if not state.approved(Stage.RESEARCH) or state.current(Stage.SCRIPT) is not None:
+                continue
+            with self.transaction() as conn:
+                # Read the policy again to avoid admitting jobs after disable.
+                current = dict(conn.execute("SELECT * FROM writing_policy WHERE id=1").fetchone())
+                if current != policy:
+                    return count
+                existing = conn.execute("""SELECT 1 FROM writing_job WHERE episode=?
+                    AND (version=? OR status IN ('queued','running'))""",
+                    (episode["id"], episode["version"])).fetchone()
+                if existing:
+                    continue
+                conn.execute("INSERT INTO writing_job VALUES (?,?,?,?,?,?,'queued','')",
+                    (uuid4().hex,episode["id"],episode["version"],self.writer.model,policy["minutes"],due))
+                count += 1
+        return count
 
     @contextmanager
     def transaction(self):
@@ -125,7 +197,11 @@ class WritingQueue:
         self.recover()
         def worker():
             while not self.stop.is_set():
-                self.run_once()
+                try:
+                    self.reconcile()
+                    self.run_once()
+                except Exception:
+                    logging.getLogger(__name__).exception("Editorial scheduler tick failed")
                 self.stop.wait(2)
         self.thread = Thread(target=worker, daemon=True, name="editorial-writing")
         self.thread.start()

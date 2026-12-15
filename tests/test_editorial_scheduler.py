@@ -57,3 +57,33 @@ def test_dst():
         scheduled_time("2026-03-08T02:30")
     with pytest.raises(ValueError):
         scheduled_time("2026-11-01T01:30")
+
+def test_automatic_policy_and_deduplication(ready):
+    store,key,queue = ready
+    now = scheduled_time("2026-12-15T03:00")
+    assert queue.reconcile(now) == 0
+    queue.configure(True,[0,2,4],"04:00",25)
+    assert queue.reconcile(now) == 1
+    job = queue.list()[0]
+    assert job["due"] == scheduled_time("2026-12-16T04:00")
+    assert queue.reconcile(now) == 0
+    queue.cancel(job["id"])
+    assert queue.reconcile(now) == 0
+
+
+def test_policy_after_window(ready):
+    store,key,queue = ready
+    queue.configure(True,[1],"04:00",25)
+    now = scheduled_time("2026-12-15T08:00")
+    assert queue.reconcile(now) == 1
+    assert queue.list()[0]["due"] == now
+    assert queue.run_once(now)
+    assert queue.reconcile(now) == 0
+
+
+def test_policy_preserves_manual_job(ready):
+    store,key,queue = ready
+    queue.enqueue(key,2,due=123)
+    queue.configure(True,[1],"04:00",25)
+    assert queue.reconcile(scheduled_time("2026-12-15T08:00")) == 0
+    assert queue.list()[0]["due"] == 123

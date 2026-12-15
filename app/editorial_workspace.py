@@ -52,6 +52,17 @@ class Workspace:
         if message:
             h.append(f'<p role="status">{esc(message)}</p>')
         h.append('<section><h2>Scheduled writing</h2><p>Times are Eastern. Refresh to see progress.</p>')
+        policy = self.queue.policy()
+        checked = " checked" if policy["enabled"] else ""
+        body = f'<label><input type="checkbox" name="enabled" value="yes"{checked}> Automatically schedule approved research</label>'
+        body += '<fieldset><legend>Writing days (Eastern)</legend>'
+        for index, name in enumerate(("Mon","Tue","Wed","Thu","Fri","Sat","Sun")):
+            selected = " checked" if str(index) in policy["weekdays"].split(",") else ""
+            body += f'<label><input type="checkbox" name="day{index}" value="yes"{selected}>{name}</label>'
+        body += '</fieldset>'
+        body += f'<label>Start time<input type="time" name="clock" required value="{esc(policy["clock"])}"></label><label>Target minutes<input type="number" name="minutes" min="2" max="60" required value="{policy["minutes"]}"></label><button>Save writing policy</button>'
+        h.append(form(self.token, "writing_policy", body))
+        h.append('<p>Disabling automation stops new automatic jobs; existing queued jobs remain scheduled.</p>')
         for job in self.queue.list():
             link = "/?" + urlencode({"episode": job["episode"]})
             due = datetime.fromtimestamp(job["due"], EASTERN).isoformat()
@@ -117,6 +128,10 @@ class Workspace:
         if not secrets.compare_digest(fields.get("token", ""), self.token):
             raise PermissionError("Invalid request token")
         action = fields["action"]
+        if action == "writing_policy":
+            days = [i for i in range(7) if fields.get(f"day{i}") == "yes"]
+            self.queue.configure(fields.get("enabled") == "yes", days, fields["clock"], int(fields["minutes"]))
+            return "", "Writing policy saved."
         if action == "cancel_job":
             self.queue.cancel(fields["job"])
             return "", "Job cancelled."
