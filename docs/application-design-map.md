@@ -521,3 +521,7 @@ An opt-in worker retrieves selected candidate articles through the existing rest
 ### Heuristic story selection
 
 Optional daily-budgeted candidate grouping and selection admits related articles for evidence collection, without granting research approval. See [story selection](editorial-story-selection.md).
+
+### Autonomous research drafts
+
+An optional worker connects persisted automatic story selections and collected evidence to idempotent episode creation and the existing local research generator. Dossiers remain unapproved; no production integration. See [research worker](editorial-research-worker.md).

@@ -63,6 +63,25 @@ class EditorialStore:
                         conn.execute(statement)
                 conn.execute("PRAGMA user_version=1")
 
+            conn.execute("""CREATE TABLE IF NOT EXISTS editorial_origin (
+                origin TEXT PRIMARY KEY, episode_id TEXT NOT NULL UNIQUE
+                    REFERENCES editorial_episode(id))""")
+
+    def create_from_origin(self, origin, title):
+        """Atomically bind a stable discovery identity to one episode."""
+        title = title.strip()
+        if not origin or len(origin) > 200 or not title or len(title) > 500:
+            raise ValueError("Valid origin and title required")
+        with self._connection(write=True) as conn:
+            existing = conn.execute("SELECT episode_id FROM editorial_origin WHERE origin=?", (origin,)).fetchone()
+            if existing:
+                return self._read(conn, existing["episode_id"])
+            episode_id = uuid4().hex
+            conn.execute("INSERT INTO editorial_episode(id,title,created_at) VALUES (?,?,?)",
+                         (episode_id,title,now()))
+            conn.execute("INSERT INTO editorial_origin VALUES (?,?)",(origin,episode_id))
+            return self._read(conn,episode_id)
+
     def create(self, title):
         title = title.strip()
         if not title or len(title) > 500:

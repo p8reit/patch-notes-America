@@ -19,6 +19,7 @@ from app.editorial_discovery_worker import DiscoveryWorker
 from app.editorial_evidence import EvidenceWorker
 from app.editorial_story_selection import StorySelection
 from app.editorial_story_rank import rank_stories
+from app.editorial_research_worker import ResearchWorker
 
 MAX_BODY = 2_000_000
 
@@ -51,6 +52,7 @@ class Workspace:
         self.discovery = DiscoveryWorker(root / 'discovery.sqlite3', self.inbox)
         self.evidence = EvidenceWorker(root / 'evidence.sqlite3', self.inbox)
         self.selection = StorySelection(self.inbox)
+        self.research = ResearchWorker(root / 'research.sqlite3', self.inbox, self.evidence, self.store, writer)
 
     def page(self, episode_id="", message="", submitted=None):
         h = ['<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">',
@@ -95,6 +97,13 @@ class Workspace:
             for member in group["members"]:
                 h.append(f'<p>{esc(member["payload"]["title"])} · {esc(member["payload"]["source"])} · {esc(member["status"])}</p>')
             h.append('</details>')
+        checked = " checked" if self.research.enabled() else ""
+        h.append(form(self.token, "research_policy", f'<label><input type="checkbox" name="enabled" value="yes"{checked}> Automatically prepare research dossiers</label><button>Save research policy</button>'))
+        for job in self.research.history():
+            link = "/?" + urlencode({"episode":job["episode"]})
+            h.append(f'<p><a href="{esc(link)}">Research episode</a> · {esc(job["status"])} · {esc(job["detail"])}</p>')
+            if job["status"] in ("failed","interrupted"):
+                h.append(form(self.token,"retry_research",hidden("origin",job["origin"])+'<button>Retry research</button>'))
         evidence = self.evidence.records()
         candidates = self.inbox.list()
         if not candidates:
@@ -161,6 +170,12 @@ class Workspace:
         if not secrets.compare_digest(fields.get("token", ""), self.token):
             raise PermissionError("Invalid request token")
         action = fields["action"]
+        if action == "research_policy":
+            self.research.configure(fields.get("enabled") == "yes")
+            return "", "Research policy saved."
+        if action == "retry_research":
+            self.research.retry(fields["origin"])
+            return "", "Research queued for retry."
         if action == "selection_policy":
             self.selection.configure(fields.get("enabled") == "yes", int(fields["limit"]), int(fields["domains"]))
             return "", "Story selection policy saved."
@@ -313,6 +328,7 @@ def main():
         workspace.selection.start()
         if workspace.writer is not None:
             workspace.queue.start()
+            workspace.research.start()
         try:
             server.serve_forever()
         finally:
@@ -320,6 +336,7 @@ def main():
             workspace.discovery.stop.set()
             workspace.evidence.stop.set()
             workspace.selection.stop.set()
+            workspace.research.stop.set()
 
 
 if __name__ == "__main__":
