@@ -16,6 +16,7 @@ from app.editorial_local_writer import LocalWriter, generate_script, generate_re
 from app.editorial_scheduler import WritingQueue, scheduled_time, EASTERN
 from datetime import datetime
 from app.editorial_discovery_worker import DiscoveryWorker
+from app.editorial_evidence import EvidenceWorker
 
 MAX_BODY = 2_000_000
 
@@ -46,6 +47,7 @@ class Workspace:
         self.token = secrets.token_urlsafe(32)
         self.queue = WritingQueue(root / 'writing.sqlite3', self.store, writer)
         self.discovery = DiscoveryWorker(root / 'discovery.sqlite3', self.inbox)
+        self.evidence = EvidenceWorker(root / 'evidence.sqlite3', self.inbox)
 
     def page(self, episode_id="", message="", submitted=None):
         h = ['<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">',
@@ -79,6 +81,9 @@ class Workspace:
         h.append(form(self.token, "discovery_policy", body))
         for run in self.discovery.history():
             h.append(f'<p>{esc(run["day"])} · {esc(run["status"])} · {run["count"]} candidates · {esc(run["detail"])}</p>')
+        checked = " checked" if self.evidence.enabled() else ""
+        h.append(form(self.token, "evidence_policy", f'<label><input type="checkbox" name="enabled" value="yes"{checked}> Automatically collect selected article evidence</label><button>Save evidence policy</button>'))
+        evidence = self.evidence.records()
         candidates = self.inbox.list()
         if not candidates:
             h.append('<p>No candidates yet. Import discovery JSON below.</p>')
@@ -88,6 +93,13 @@ class Workspace:
             body = hidden("id", item["id"]) + hidden("version", item["version"])
             body += '<label>Decision<select name="status">' + "".join(f'<option{" selected" if item["status"] == s else ""}>{s}</option>' for s in ("new","selected","dismissed")) + '</select></label><button>Save decision</button>'
             h.append(form(self.token, "decide", body))
+            record = evidence.get(item["id"])
+            if record:
+                h.append(f'<p>Article evidence: {esc(record["status"])} · {esc(record["detail"])}</p>')
+                if record["source"]:
+                    h.append(f'<details><summary>Collected source (unverified)</summary><pre>{esc(pretty(json.loads(record["source"])))}</pre></details>')
+                if record["status"] in ("failed","interrupted"):
+                    h.append(form(self.token, "retry_evidence", hidden("id",item["id"]) + '<button>Retry evidence collection</button>'))
             if item["status"] == "selected":
                 h.append(form(self.token, "create", f'<label>New episode title<input name="title" required maxlength="500" value="{esc(payload["title"])}"></label><button>Create episode</button>'))
             h.append('</article>')
@@ -137,6 +149,12 @@ class Workspace:
         if not secrets.compare_digest(fields.get("token", ""), self.token):
             raise PermissionError("Invalid request token")
         action = fields["action"]
+        if action == "evidence_policy":
+            self.evidence.configure(fields.get("enabled") == "yes")
+            return "", "Evidence policy saved."
+        if action == "retry_evidence":
+            self.evidence.retry(fields["id"])
+            return "", "Evidence queued for retry."
         if action == "discovery_policy":
             self.discovery.configure(fields.get("enabled") == "yes", fields["clock"], json.loads(fields["feeds"]))
             return "", "Discovery policy saved."
@@ -276,6 +294,7 @@ def main():
     with ThreadingHTTPServer(("127.0.0.1", args.port), handler_for(workspace, args.port)) as server:
         print(f"Editorial Lab: http://127.0.0.1:{args.port}", flush=True)
         workspace.discovery.start()
+        workspace.evidence.start()
         if workspace.writer is not None:
             workspace.queue.start()
         try:
@@ -283,6 +302,7 @@ def main():
         finally:
             workspace.queue.stop.set()
             workspace.discovery.stop.set()
+            workspace.evidence.stop.set()
 
 
 if __name__ == "__main__":

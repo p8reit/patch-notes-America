@@ -29,7 +29,7 @@ def public_addresses(host):
     return sorted(addresses)
 
 
-def fetch_feed(url):
+def fetch_document(url):
     parts = urlsplit(url)
     if (parts.scheme != "https" or not parts.hostname or parts.username or parts.password
             or parts.port not in (None, 443) or parts.fragment):
@@ -48,8 +48,13 @@ def fetch_feed(url):
         raw = response.read(MAX_FEED_BYTES + 1)
         if len(raw) > MAX_FEED_BYTES:
             raise ValueError("Feed exceeds size limit")
-        return raw
+        media_type = response.getheader("Content-Type", "").split(";",1)[0].strip().lower()
+        return raw, media_type
     except http.client.HTTPException as exc:
         raise ValueError("Invalid feed HTTP response") from exc
     finally:
         connection.close()
+
+
+def fetch_feed(url):
+    return fetch_document(url)[0]
