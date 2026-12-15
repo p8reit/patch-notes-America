@@ -1,0 +1,219 @@
+"""Local-only editorial browser workspace; no production routes or deployment changes."""
+import argparse
+import getpass
+from html import escape
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
+from pathlib import Path
+import secrets
+from urllib.parse import parse_qs, urlencode, urlsplit
+
+from app.editorial_candidates import CandidateInbox
+from app.editorial_research import validate_dossier
+from app.editorial_store import EditorialStore, snapshot
+from app.editorial_workflow import Stage, Revision
+
+MAX_BODY = 2_000_000
+
+
+def esc(value):
+    return escape(str(value), quote=True)
+
+
+def hidden(name, value):
+    return f'<input type="hidden" name="{esc(name)}" value="{esc(value)}">'
+
+
+def pretty(value):
+    return json.dumps(value, ensure_ascii=False, indent=2)
+
+
+def form(token, action, body):
+    return f'<form method="post" action="/">{hidden("token", token)}{hidden("action", action)}{body}</form>'
+
+
+class Workspace:
+    def __init__(self, root: Path):
+        self.store = EditorialStore(root / "editorial.sqlite3")
+        self.inbox = CandidateInbox(root / "candidates.sqlite3")
+        self.store.initialize()
+        self.inbox.initialize()
+        self.token = secrets.token_urlsafe(32)
+
+    def page(self, episode_id="", message="", submitted=None):
+        h = ['<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">',
+             '<title>Patch Notes Editorial Lab</title><style>body{font:16px system-ui;background:#101827;color:#e5e7eb;margin:2rem auto;max-width:1100px;padding:0 1rem}section{background:#1c2839;padding:1rem;margin:1rem 0;border-radius:8px}input,textarea,button,select{font:inherit;padding:.5rem;margin:.3rem 0;max-width:100%;box-sizing:border-box}textarea{width:100%;background:#0f172a;color:#eee}a{color:#93c5fd}pre{white-space:pre-wrap;overflow-wrap:anywhere}button{cursor:pointer}label{display:block}form{margin:.5rem 0}small{color:#b9c5d6}</style>',
+             '<h1>Patch Notes America — Editorial Lab</h1><p>Local research and script review. Production and release are not connected.</p>']
+        if message:
+            h.append(f'<p role="status">{esc(message)}</p>')
+        h.append('<section><h2>Story inbox</h2>')
+        candidates = self.inbox.list()
+        if not candidates:
+            h.append('<p>No candidates yet. Import discovery JSON below.</p>')
+        for item in candidates:
+            payload = item["payload"]
+            h.append(f'<article><h3>{esc(payload["title"])}</h3><p>{esc(payload["source"])} · {esc(item["status"])} · {esc(payload.get("published_at") or "Undated")}</p><p>{esc(payload["summary"])}</p><p><small>{esc(payload["url"])}</small></p>')
+            body = hidden("id", item["id"]) + hidden("version", item["version"])
+            body += '<label>Decision<select name="status">' + "".join(f'<option{" selected" if item["status"] == s else ""}>{s}</option>' for s in ("new","selected","dismissed")) + '</select></label><button>Save decision</button>'
+            h.append(form(self.token, "decide", body))
+            if item["status"] == "selected":
+                h.append(form(self.token, "create", f'<label>New episode title<input name="title" required maxlength="500" value="{esc(payload["title"])}"></label><button>Create episode</button>'))
+            h.append('</article>')
+        import_value = (submitted or {}).get("document", "") if (submitted or {}).get("action") == "ingest" else ""
+        h.append(form(self.token, "ingest", f'<label>Discovery JSON<textarea name="document" rows="4" required>{esc(import_value)}</textarea></label><button>Import candidates</button>'))
+        h.append('</section><section><h2>Episodes</h2>')
+        h.append(form(self.token, "create", '<label>Episode title<input name="title" required maxlength="500"></label><button>Create episode</button>'))
+        for episode, state, _ in self.store.list():
+            link = "/?" + urlencode({"episode": episode["id"]})
+            h.append(f'<p><a href="{esc(link)}">{esc(episode["title"])}</a> · Next review: {esc(state.next_review.value if state.next_review else "Complete")}</p>')
+        h.append('</section>')
+        if episode_id:
+            record = snapshot(self.store.get(episode_id))
+            h.append(f'<section><h2>{esc(record["title"])}</h2><p>Record version {record["version"]}</p>')
+            approved = {a["revision"]["stage"] for a in record["approvals"]}
+            for stage in ("research", "script"):
+                revision = next((r for r in record["revisions"] if r["stage"] == stage), None)
+                payload = record["payloads"].get(stage)
+                h.append(f'<h3>{stage.title()} — {"Approved" if stage in approved else "Awaiting review" if revision else "Not started"}</h3>')
+                if stage == "script" and "research" not in approved:
+                    h.append('<p>Approve research before preparing a script.</p>')
+                    continue
+                fields = hidden("id", episode_id) + hidden("stage", stage) + hidden("version", record["version"])
+                if payload is not None:
+                    h.append(f'<details open><summary>Current reviewed document</summary><pre>{esc(pretty(payload))}</pre></details>')
+                value = pretty(payload) if payload is not None else ""
+                if submitted and submitted.get("action") == "revise" and submitted.get("stage") == stage:
+                    value = submitted.get("document", value)
+                h.append(form(self.token, "revise", fields + f'<label>{stage.title()} JSON<textarea name="document" rows="12" required>{esc(value)}</textarea></label><button>Save revision</button>'))
+                if revision and stage not in approved:
+                    body = fields + hidden("revision", revision["number"]) + hidden("digest", revision["digest"])
+                    body += f'<p>Revision {revision["number"]} · SHA-256 <small>{esc(revision["digest"])}</small></p><label><input type="checkbox" name="confirm" value="yes" required> I have reviewed this exact document and approve it.</label><button>Approve {stage}</button>'
+                    h.append(form(self.token, "approve", body))
+            h.append('<h3>Revision history</h3>')
+            for event in self.store.history(episode_id):
+                h.append(f'<details><summary>{esc(event["created_at"])} · {esc(event["kind"])} · {esc(event["stage"])}</summary><pre>{esc(pretty(event))}</pre></details>')
+            h.append('</section>')
+        return "".join(h)
+
+    def apply(self, fields):
+        if not secrets.compare_digest(fields.get("token", ""), self.token):
+            raise PermissionError("Invalid request token")
+        action = fields["action"]
+        if action == "create":
+            episode = snapshot(self.store.create(fields["title"]))
+            return episode["id"], "Episode created."
+        if action == "ingest":
+            doc = json.loads(fields["document"])
+            items = doc["candidates"] if isinstance(doc, dict) else doc
+            if not isinstance(items, list) or len(items) > 3000:
+                raise ValueError("Expected a discovery candidate array (maximum 3000)")
+            count = self.inbox.ingest(items)
+            return "", f"Imported {count} candidate records."
+        if action == "decide":
+            self.inbox.decide(fields["id"], fields["status"], int(fields["version"]))
+            return "", "Candidate decision saved."
+        episode_id = fields["id"]
+        stage = Stage(fields["stage"])
+        if stage not in (Stage.RESEARCH, Stage.SCRIPT):
+            raise ValueError("Release approval is not enabled")
+        version = int(fields["version"])
+        if action == "revise":
+            doc = json.loads(fields["document"])
+            if stage == Stage.RESEARCH:
+                validate_dossier(doc)
+            elif not isinstance(doc, dict) or not isinstance(doc.get("transcript"), str) or not doc["transcript"].strip():
+                raise ValueError("Script needs a nonempty transcript")
+            self.store.revise(episode_id, stage, doc, version)
+            return episode_id, "Revision saved."
+        if action == "approve":
+            if fields.get("confirm") != "yes":
+                raise ValueError("Explicit review confirmation required")
+            expected = Revision(stage, fields["digest"], int(fields["revision"]))
+            self.store.approve(episode_id, stage, expected, getpass.getuser(), version)
+            return episode_id, "Exact revision approved."
+        raise ValueError("Unknown action")
+
+
+def handler_for(workspace, port):
+    allowed_hosts = {f"127.0.0.1:{port}", f"localhost:{port}"}
+
+    class Handler(BaseHTTPRequestHandler):
+        def send_page(self, body, status=200):
+            raw = body.encode("utf-8")
+            self.send_response(status)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(raw)))
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
+            self.end_headers()
+            self.wfile.write(raw)
+
+        def valid_host(self):
+            return self.headers.get("Host") in allowed_hosts
+
+        def do_GET(self):
+            if not self.valid_host():
+                self.send_error(403)
+                return
+            parsed = urlsplit(self.path)
+            if parsed.path != "/":
+                self.send_error(404)
+                return
+            try:
+                episode = parse_qs(parsed.query).get("episode", [""])[0]
+                self.send_page(workspace.page(episode))
+            except KeyError:
+                self.send_error(404)
+
+        def do_POST(self):
+            host = self.headers.get("Host")
+            if (not self.valid_host() or self.path != "/" or
+                    self.headers.get("Origin") != f"http://{host}"):
+                self.send_error(403)
+                return
+            fields = {}
+            try:
+                if self.headers.get_content_type() != "application/x-www-form-urlencoded":
+                    raise ValueError("Invalid content type")
+                length = int(self.headers.get("Content-Length", "0"))
+                if not 0 < length <= MAX_BODY:
+                    raise ValueError("Invalid request size")
+                data = parse_qs(self.rfile.read(length).decode("utf-8"), keep_blank_values=True, max_num_fields=20)
+                if any(len(values) != 1 for values in data.values()):
+                    raise ValueError("Duplicate form fields")
+                fields = {key: values[0] for key, values in data.items()}
+                episode, message = workspace.apply(fields)
+            except PermissionError:
+                self.send_error(403)
+                return
+            except (ValueError, KeyError, TypeError) as exc:
+                episode = fields.get("id", "") if fields.get("action") in ("revise", "approve") else ""
+                try:
+                    self.send_page(workspace.page(episode, str(exc), fields), 400)
+                except KeyError:
+                    self.send_error(404)
+                return
+            # Redirect after mutation to avoid repeat submissions on reload.
+            self.send_response(303)
+            self.send_header("Location", "/?" + urlencode({"episode": episode}))
+            self.end_headers()
+
+    return Handler
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--data", type=Path, required=True)
+    parser.add_argument("--port", type=int, default=8095)
+    args = parser.parse_args()
+    if not 1024 <= args.port <= 65535:
+        parser.error("Choose an unprivileged TCP port")
+    workspace = Workspace(args.data)
+    with ThreadingHTTPServer(("127.0.0.1", args.port), handler_for(workspace, args.port)) as server:
+        print(f"Editorial Lab: http://127.0.0.1:{args.port}", flush=True)
+        server.serve_forever()
+
+
+if __name__ == "__main__":
+    main()

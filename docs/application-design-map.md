@@ -495,3 +495,7 @@ unchanged. Browser integration and actual production orchestration remain future
 ### Candidate discovery foundation
 
 Configured RSS/Atom discovery produces unverified candidates. An isolated candidate inbox stores discovery metadata and selection/dismissal decisions in a separate SQLite file. Research prompt helpers bind model-returned source metadata to supplied excerpts. These library components are not yet connected to the browser or an automated model workflow. See [discovery](editorial-discovery.md) and [candidate inbox](editorial-candidates.md).
+
+### Local browser editorial lab
+
+An isolated loopback-only standard-library HTTP workspace provides candidate import and decisions, episode creation, research/script editing, revision review and human confirmation using the existing editorial stores. It is a trusted single-user development interface, not a production authentication boundary. Existing studio routes remain unchanged. See [browser lab](editorial-browser-lab.md).
