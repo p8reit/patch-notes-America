@@ -205,3 +205,4 @@ class WritingQueue:
                 self.stop.wait(2)
         self.thread = Thread(target=worker, daemon=True, name="editorial-writing")
         self.thread.start()
+        return self.thread

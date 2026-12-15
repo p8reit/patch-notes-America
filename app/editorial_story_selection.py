@@ -71,4 +71,6 @@ class StorySelection:
                 except Exception:
                     logging.getLogger(__name__).exception("Story selection tick failed")
                 self.stop.wait(60)
-        Thread(target=worker,daemon=True,name="editorial-selection").start()
+        thread = Thread(target=worker,daemon=True,name="editorial-selection")
+        thread.start()
+        return thread

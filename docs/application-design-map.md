@@ -533,3 +533,7 @@ An optional worker checks unapproved scripts against approved research, makes bo
 ### Editorial feedback and approval readiness
 
 Persistent editor-requested revision jobs use the local writer and optimistic version checks. The lab browser holds approval during pending feedback and, when verification is enabled, requires a reviewed report for the exact current script. See [editorial feedback](editorial-feedback.md).
+
+### Shared production GPU integration (opt-in)
+
+The alternate app factory integrates editorial inference into the existing process-local FIFO and planner lease while preserving normal production startup and loopback lab access. See [shared GPU integration](editorial-shared-gpu.md).

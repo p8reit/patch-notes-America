@@ -116,4 +116,6 @@ class DiscoveryWorker:
                 except Exception:
                     logging.getLogger(__name__).exception("Discovery tick failed")
                 self.stop.wait(30)
-        Thread(target=worker, daemon=True, name="editorial-discovery").start()
+        thread = Thread(target=worker, daemon=True, name="editorial-discovery")
+        thread.start()
+        return thread

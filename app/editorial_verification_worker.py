@@ -95,4 +95,6 @@ class VerificationWorker:
                 except Exception:
                     logging.getLogger(__name__).exception("Verification tick failed")
                 self.stop.wait(30)
-        Thread(target=worker,daemon=True,name="editorial-verification").start()
+        thread = Thread(target=worker,daemon=True,name="editorial-verification")
+        thread.start()
+        return thread

@@ -122,4 +122,6 @@ class FeedbackQueue:
                 except Exception:
                     logging.getLogger(__name__).exception("Feedback tick failed")
                 self.stop.wait(2)
-        Thread(target=worker,daemon=True,name="editorial-feedback").start()
+        thread = Thread(target=worker,daemon=True,name="editorial-feedback")
+        thread.start()
+        return thread

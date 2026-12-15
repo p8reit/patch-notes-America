@@ -81,4 +81,6 @@ class EvidenceWorker:
                 except Exception:
                     logging.getLogger(__name__).exception("Evidence collection tick failed")
                 self.stop.wait(30)
-        Thread(target=worker,daemon=True,name="editorial-evidence").start()
+        thread = Thread(target=worker,daemon=True,name="editorial-evidence")
+        thread.start()
+        return thread

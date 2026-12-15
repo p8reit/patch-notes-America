@@ -99,4 +99,6 @@ class ResearchWorker:
                 except Exception:
                     logging.getLogger(__name__).exception("Research tick failed")
                 self.stop.wait(30)
-        Thread(target=worker,daemon=True,name="editorial-research").start()
+        thread = Thread(target=worker,daemon=True,name="editorial-research")
+        thread.start()
+        return thread
