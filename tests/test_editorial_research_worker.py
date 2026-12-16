@@ -53,3 +53,39 @@ def test_automatic_research(tmp_path):
     assert worker.history()[0]["status"] == "completed"
     assert not worker.tick()
     assert len(store.list()) == 1
+
+
+def test_manual_story_research_without_automatic_selection(tmp_path):
+    from app.editorial_workspace import Workspace
+    from app.editorial_story_rank import rank_stories
+    import pytest
+    class Writer:
+        model = "test"
+        def __call__(self, prompt):
+            sources = json.loads(prompt.split("INPUT JSON:\n", 1)[1])["sources"]
+            return json.dumps({"angle":"Energy","sources":[{k:v for k,v in s.items() if k!="excerpt"} for s in sources],
+                "claims":[{"id":"c","statement":"A report exists","status":"unverified"}]})
+    ws = Workspace(tmp_path, Writer())
+    feeds = [{"name":host,"category":"energy","url":f"https://{host}/rss"} for host in ("example.org","example.com")]
+    def fetch(url):
+        return f"<rss><channel><item><title>National energy storage report released</title><link>{url}/article</link></item></channel></rss>".encode()
+    ws.inbox.ingest(discover(feeds, fetch)["candidates"])
+    anchor = rank_stories(ws.inbox.list())[0]["members"][0]["id"]
+    fields = {"token":ws.token,"action":"select_story_now","anchor":anchor}
+    with pytest.raises(ValueError, match="enable evidence"):
+        ws.apply(fields)
+    ws.evidence.configure(True)
+    ws.research.configure(True)
+    ws.evidence.collect = lambda candidate, now: {"id":candidate["id"],"title":candidate["title"],"url":candidate["url"],"retrieved_on":now.date().isoformat(),"excerpt":"Source evidence"}
+    assert "Select story for research" in ws.page()
+    ws.apply(fields)
+    assert not ws.selection.policy()["enabled"]
+    with pytest.raises(ValueError, match="new group"):
+        ws.apply(fields)
+    assert ws.evidence.tick()
+    assert ws.evidence.tick()
+    assert ws.research.tick()
+    assert len(ws.store.list()) == 1
+    _, state, _ = ws.store.list()[0]
+    assert not state.approved(Stage.RESEARCH)
+    assert not ws.research.tick()

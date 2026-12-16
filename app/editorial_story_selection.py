@@ -29,6 +29,29 @@ class StorySelection:
             conn.execute("UPDATE story_selection_policy SET enabled=?,daily_limit=?,min_domains=? WHERE id=1",
                          (int(bool(enabled)),limit,min_domains))
 
+    def select_now(self, anchor, now=None):
+        """Explicitly select one current group without enabling recurring selection."""
+        from app.editorial_scheduler import EASTERN
+        import json
+        now = now or datetime.now(timezone.utc)
+        day = now.astimezone(EASTERN).date().isoformat()
+        with self.inbox.transaction(True) as conn:
+            items = [self.inbox._record(row) for row in conn.execute("SELECT * FROM candidate ORDER BY first_seen DESC,id LIMIT 3000")]
+            group = next((g for g in rank_stories(items, now)
+                          if g["members"][0]["id"] == anchor), None)
+            if group is None:
+                raise ValueError("Story group changed; refresh the inbox")
+            members = group["members"]
+            if group["domains"] < 2 or any(i["status"] != "new" for i in members):
+                raise ValueError("Select a new group with at least two distinct hostnames")
+            ids = [i["id"] for i in members]
+            if not conn.execute("INSERT OR IGNORE INTO story_selection_run VALUES (?,?,?)",
+                                (day, anchor, json.dumps(ids))).rowcount:
+                raise ValueError("Story already selected")
+            for key in ids:
+                conn.execute("UPDATE candidate SET status='selected',version=version+1 WHERE id=? AND status='new'", (key,))
+        return len(ids)
+
     def tick(self,now=None):
         from app.editorial_scheduler import EASTERN
         import json

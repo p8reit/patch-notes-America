@@ -18,3 +18,10 @@ articles grouped, 14-day lookback, one category per selection pass (not per
 day). Headline matching misses paraphrases and may merge related but
 different stories. Persistent group-to-episode linkage, semantic ranking,
 corroboration and automatic dossier generation remain future work.
+
+The inbox offers Select story for research for a new group with at least two
+hostnames. With evidence and research workers enabled and a local writer
+configured, the operator can select a group even when recurring selection is
+disabled. The selection is atomic, uses current grouping, counts toward the
+existing daily budget, and never approves a dossier. Explicit selections may
+exceed the automatic daily budget. Evidence and research remain asynchronous.

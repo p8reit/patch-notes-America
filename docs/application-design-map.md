@@ -553,3 +553,5 @@ Integrated lab prepares a revision-bound release manifest from completed QA and 
 ### Stabilization and render reconciliation
 
 New render intents retain the exact submission request and admission time in a separate additive table. Explicit reconciliation can adopt a uniquely matching durable render; ambiguous outcomes remain held. See [acceptance checklist](editorial-acceptance.md).
+
+The editorial story inbox also permits explicit selection of a current multi-host story group while recurring selection is disabled. The existing evidence and research workers must be enabled; manual selection never grants approval.

@@ -111,6 +111,9 @@ class Workspace:
             h.append(f'<details><summary>{esc(group["title"])} · {group["domains"]} hosts · score {group["score"]}</summary>')
             for member in group["members"]:
                 h.append(f'<p>{esc(member["payload"]["title"])} · {esc(member["payload"]["source"])} · {esc(member["status"])}</p>')
+            if group["domains"] >= 2 and all(m["status"] == "new" for m in group["members"]):
+                h.append(form(self.token, "select_story_now", hidden("anchor", group["members"][0]["id"]) + '<button>Select story for research</button>'))
+                h.append('<p>Evidence and research workers must be enabled to prepare the dossier.</p>')
             h.append('</details>')
         checked = " checked" if self.research.enabled() else ""
         h.append(form(self.token, "research_policy", f'<label><input type="checkbox" name="enabled" value="yes"{checked}> Automatically prepare research dossiers</label><button>Save research policy</button>'))
@@ -291,6 +294,11 @@ class Workspace:
         if action == "retry_research":
             self.research.retry(fields["origin"])
             return "", "Research queued for retry."
+        if action == "select_story_now":
+            if self.writer is None or not self.evidence.enabled() or not self.research.enabled():
+                raise ValueError("Configure a local model and enable evidence and research workers first")
+            count = self.selection.select_now(fields["anchor"])
+            return "", f"Selected {count} articles for research."
         if action == "selection_policy":
             self.selection.configure(fields.get("enabled") == "yes", int(fields["limit"]), int(fields["domains"]))
             return "", "Story selection policy saved."
