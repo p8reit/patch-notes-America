@@ -11,12 +11,9 @@ RESEARCH_RESPONSE_SCHEMA = {
         "angle": {"type": "string"},
         "sources": {"type": "array", "items": {
             "type": "object",
-            "required": ["id", "title", "url", "retrieved_on"],
-            "properties": {
-                "id": {"type": "string"}, "title": {"type": "string"},
-                "url": {"type": "string"}, "retrieved_on": {"type": "string"},
-                "published_on": {"type": ["string", "null"]},
-            },
+            "required": ["id"],
+            "properties": {"id": {"type": "string"}},
+            "additionalProperties": False,
         }},
         "claims": {"type": "array", "items": {
             "type": "object", "required": ["id", "statement", "status", "evidence"],
@@ -40,8 +37,14 @@ RESEARCH_RESPONSE_SCHEMA = {
 def request_research(writer, prompt, sources):
     """Constrain capable adapters, retaining the plain callable test boundary."""
     structured = getattr(writer, "structured", None)
-    raw = structured(prompt, RESEARCH_RESPONSE_SCHEMA) if callable(structured) else writer(prompt)
-    return parse_research_response(raw, sources)
+    if not callable(structured):
+        return parse_research_response(writer(prompt), sources)
+    # Source metadata comes from the supplied evidence, not model transcription.
+    rule = ("For this structured request, return source entries containing only id. "
+            "The application restores their metadata from the supplied sources. "
+            "Use those IDs for claim evidence.\n")
+    raw = structured(rule + prompt, RESEARCH_RESPONSE_SCHEMA)
+    return parse_research_response(raw, sources, hydrate=True)
 
 
 def research_prompt(candidate: dict, sources: list[dict], policy: dict) -> str:
@@ -71,11 +74,31 @@ def research_prompt(candidate: dict, sources: list[dict], policy: dict) -> str:
     )
 
 
-def parse_research_response(raw: str, sources: list[dict]) -> dict:
+def parse_research_response(raw: str, sources: list[dict], *, hydrate=False) -> dict:
     if len(raw) > 500000:
         raise ValueError("Research response exceeds size limit")
-    document = validate_dossier(json.loads(raw))
+    document = json.loads(raw)
     originals = {source["id"]: source for source in sources}
+    if hydrate:
+        if not isinstance(document, dict):
+            raise ValueError("Research dossier must be an object")
+        refs = document.get("sources")
+        if not isinstance(refs, list) or not refs:
+            raise ValueError("Sources and claims are required")
+        hydrated = []
+        for ref in refs:
+            if not isinstance(ref, dict) or not isinstance(ref.get("id"), str):
+                raise ValueError("Invalid source ID")
+            original = originals.get(ref["id"])
+            if original is None:
+                raise ValueError("Model returned an unknown or altered source")
+            fields = ("title", "url", "retrieved_on", "published_on")
+            # Some adapters still return full metadata. Reject conflicting values.
+            if any(k in ref and ref[k] != original.get(k) for k in fields):
+                raise ValueError("Model returned an unknown or altered source")
+            hydrated.append({k: original[k] for k in ("id", *fields) if k in original})
+        document = {**document, "sources": hydrated}
+    document = validate_dossier(document)
     for source in document["sources"]:
         original = originals.get(source["id"])
         if original is None or any(source.get(key) != original.get(key)

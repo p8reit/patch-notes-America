@@ -567,3 +567,5 @@ A completed one-shot test may be explicitly handed off to editorial review. The 
 Discovery run history and one-shot previews display per-feed retrieval outcomes and counts. Preview diagnostics additionally report story grouping, duplicate exclusions and topic matches. Existing database schemas are unchanged; legacy discovery detail records remain readable.
 
 The local editorial browser includes anchored navigation and an overview showing active test stages, completed counts (last 20 jobs) and configured feed count. It uses manual refresh and retains its existing loopback listener; no same-port exposure is introduced.
+
+Structured local research now binds model-returned source IDs to canonical supplied metadata rather than requiring exact model transcription of URLs and dates. Unknown/duplicate IDs and conflicting metadata fail validation. The stored dossier contract is unchanged.

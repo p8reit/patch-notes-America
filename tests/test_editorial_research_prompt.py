@@ -30,3 +30,29 @@ def test_research_requests_schema_and_keeps_validation():
     document["angle"] = ""
     with pytest.raises(ValueError, match="angle"):
         request_research(Writer(), "research", [source])
+
+
+def test_structured_source_ids_restore_original_metadata():
+    from app.editorial_research_prompt import request_research
+    source = {"id":"s1","title":"Original report","url":"https://example.org/report",
+              "retrieved_on":"2026-12-15","published_on":"2026-12-14","excerpt":"Report."}
+    document = {"angle":"Review","sources":[{"id":"s1"}],
+                "claims":[{"id":"c","statement":"Report exists","status":"supported",
+                           "evidence":[{"source_id":"s1","relation":"supports","note":"Report excerpt"}]}]}
+    class Writer:
+        def structured(self, prompt, schema):
+            assert schema["properties"]["sources"]["items"]["required"] == ["id"]
+            return json.dumps(document)
+    writer = Writer()
+    result = request_research(writer, "research", [source])
+    assert result["sources"] == [{k:v for k,v in source.items() if k!="excerpt"}]
+    assert result["claims"] == document["claims"]
+    document["sources"][0]["url"] = "https://example.org/altered"
+    with pytest.raises(ValueError, match="altered source"):
+        request_research(writer, "research", [source])
+    document["sources"] = [{"id":"unknown"}]
+    with pytest.raises(ValueError, match="unknown"):
+        request_research(writer, "research", [source])
+    document["sources"] = [{"id":"s1"},{"id":"s1"}]
+    with pytest.raises(ValueError, match="Duplicate source ID"):
+        request_research(writer, "research", [source])

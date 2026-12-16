@@ -19,3 +19,5 @@ evaluated. Only use an existing trusted loopback Ollama service; no deployment
 or port changes are included.
 
 Test: PYTHONPATH=. pytest -q tests/test_editorial_local_writer.py
+
+Structured research requests return source IDs; the application hydrates source metadata from the exact supplied excerpts before dossier validation. Unknown IDs, duplicate references and explicitly altered metadata remain rejected. Plain callable adapters keep the existing full-metadata validation contract.
