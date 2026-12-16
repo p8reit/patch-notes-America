@@ -2,7 +2,10 @@
 
 The lab optionally accepts --model INSTALLED_MODEL and --ollama-url
 http://127.0.0.1:11434/api/chat. No OpenAI fallback, proxy or redirects.
-The adapter requests JSON, validates responses and saves new unapproved
+The adapter requests JSON; research generation and research feedback use an explicit
+Ollama JSON Schema with capable built-in adapters. Existing validators still
+reject invalid claims or altered source metadata. Other stages retain JSON mode.
+No automatic retry or fallback is added. The adapter saves new unapproved
 editorial revisions directly. A concurrent edit prevents overwriting work.
 Research generation requires operator-supplied source excerpts as JSON;
 automatic source collection remains pending. Script generation uses approved

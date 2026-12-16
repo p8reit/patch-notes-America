@@ -28,6 +28,9 @@ class SharedGPUWriter:
         self.closed = False
 
     def __call__(self, prompt):
+        return self.structured(prompt, None)
+
+    def structured(self, prompt, schema):
         if get_ident() == self.loop_thread:
             raise RuntimeError("Editorial inference must run off the production event loop")
         with self.lock:
@@ -35,7 +38,7 @@ class SharedGPUWriter:
                 raise ValueError("Editorial inference is shutting down")
             # A caller may have inherited another job's context through to_thread.
             # Always reserve a new editorial turn, never reuse its GPU ownership.
-            future = Context().run(asyncio.run_coroutine_threadsafe, self.infer(prompt), self.loop)
+            future = Context().run(asyncio.run_coroutine_threadsafe, self.infer(prompt, schema), self.loop)
             self.pending.add(future)
             future.add_done_callback(self._finished)
         # Do not cancel an admitted GPU request from a worker thread.
@@ -45,19 +48,19 @@ class SharedGPUWriter:
         with self.lock:
             self.pending.discard(future)
 
-    async def infer(self, prompt):
+    async def infer(self, prompt, schema=None):
         if not gpu.enabled:
             raise ValueError("Integrated editorial inference requires GPU_MODEL_HANDOFF=true")
         async with production_queue.turn("editorial"):
             async with gpu.lease("planner"):
-                return await self.request(prompt)
+                return await self.request(prompt) if schema is None else await self.request(prompt, schema)
 
-    async def request(self, prompt):
+    async def request(self, prompt, schema=None):
         try:
             async with httpx.AsyncClient(timeout=httpx.Timeout(900, connect=10),
                                          trust_env=False, follow_redirects=False) as client:
                 async with client.stream("POST", self.url,
-                        json=request_payload(self.model, self.context, prompt),
+                        json=request_payload(self.model, self.context, prompt, schema),
                         headers={"Accept-Encoding": "identity"}) as response:
                     response.raise_for_status()
                     if response.headers.get("Content-Encoding", "identity").lower() != "identity":

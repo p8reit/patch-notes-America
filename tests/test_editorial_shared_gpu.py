@@ -83,3 +83,26 @@ def test_requires_handoff_and_worker_thread(monkeypatch):
             await asyncio.to_thread(writer, "invalid")
         await writer.close()
     asyncio.run(exercise())
+
+
+def test_structured_request_uses_shared_lease(monkeypatch):
+    monkeypatch.setattr(gpu, "enabled", True)
+    events = []
+    @asynccontextmanager
+    async def lease(kind, _preset=None):
+        events.append(kind)
+        yield
+        events.append("released")
+    monkeypatch.setattr(gpu, "_model_lease", lease)
+    async def exercise():
+        writer = SharedGPUWriter("test", "http://ollama:11434/api/chat")
+        schema = {"type": "object"}
+        async def request(prompt, supplied):
+            assert supplied == schema
+            assert production_queue.scheduler().snapshot()["active"]["kind"] == "editorial"
+            return "{}"
+        monkeypatch.setattr(writer, "request", request)
+        assert await asyncio.to_thread(writer.structured, "research", schema) == "{}"
+        await writer.close()
+        assert events == ["planner", "released"]
+    asyncio.run(exercise())
