@@ -81,6 +81,10 @@ class Workspace:
             h.append('<p>Configure saved feeds and a local model first.</p>')
         for job in self.test_episode.records():
             h.append(f'<details><summary>{esc(job["title"] or job["direction"] or "Automatic topic")} · {esc(job["status"])}</summary><p>{esc(job["detail"])}</p>')
+            if job["status"] == "completed":
+                h.append(form(self.token, "handoff_test", hidden("job", job["id"]) +
+                              '<button>Open research in editorial review</button>'))
+                h.append('<p>Imports research only. The preview remains separate; normal script and release approvals still apply.</p>')
             for field, label in (("research","Unapproved research"),("result","Preview script and consistency review"),("diagnostics","Feed and article diagnostics")):
                 if job[field]:
                     h.append(f'<h3>{label}</h3><pre>{esc(pretty(json.loads(job[field])))}</pre>')
@@ -346,6 +350,9 @@ class Workspace:
         if action == "cancel_job":
             self.queue.cancel(fields["job"])
             return "", "Job cancelled."
+        if action == "handoff_test":
+            key = self.test_episode.handoff(fields["job"], self.store)
+            return key, "Test research ready for human editorial review."
         if action == "test_episode":
             self.test_episode.enqueue(fields.get("direction", ""), int(fields["minutes"]))
             return "", "Test episode queued."

@@ -87,3 +87,28 @@ def test_topic_matches_non_anchor_category(tmp_path):
     ws.test_episode.enqueue("business",5)
     assert ws.test_episode.tick()
     assert ws.test_episode.records()[0]["status"] == "completed"
+
+
+def test_handoff_preserves_editorial_approvals_and_edits(tmp_path):
+    from app.editorial_workflow import Stage
+    ws = prepared(tmp_path)
+    job = ws.test_episode.enqueue("",5)
+    with pytest.raises(ValueError, match="completed"):
+        ws.test_episode.handoff(job, ws.store)
+    assert ws.test_episode.tick()
+    assert "Open research in editorial review" in ws.page()
+    fields = {"token":ws.token,"action":"handoff_test","job":job}
+    key, _ = ws.apply(fields)
+    episode, state, payloads = ws.store.get(key)
+    assert episode["version"] == 1
+    assert not state.approved(Stage.RESEARCH)
+    assert state.current(Stage.SCRIPT) is None
+    assert payloads["research"] == json.loads(ws.test_episode.records()[0]["research"])
+    revised = {**payloads["research"], "angle":"Edited by human"}
+    ws.store.revise(key, Stage.RESEARCH, revised, 1)
+    assert ws.apply(fields)[0] == key
+    assert len(ws.store.list()) == 1
+    assert ws.store.get(key)[2]["research"] == revised
+    assert ws.store.get(key)[0]["version"] == 2
+    with pytest.raises(PermissionError):
+        ws.apply({"action":"handoff_test","job":job})

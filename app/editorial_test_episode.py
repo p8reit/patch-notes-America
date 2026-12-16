@@ -15,7 +15,9 @@ from app.editorial_story_rank import rank_stories, tokens, same_story
 from app.editorial_local_writer import load_policy
 from app.editorial_research_prompt import research_prompt, request_research
 from app.editorial_preview import build_preview
-from app.editorial_workflow import fingerprint
+from app.editorial_workflow import Stage, fingerprint
+from app.editorial_research import validate_dossier
+from app.editorial_store import Conflict
 
 # Bound the evidence prompt for the existing 16K context model.
 MAX_SOURCES = 3
@@ -44,6 +46,28 @@ class TestEpisodeWorker:
         with closing(self.connect()) as conn:
             return [dict(row) for row in conn.execute(
                 "SELECT * FROM test_episode ORDER BY rowid DESC LIMIT 20")]
+
+    def handoff(self, key, store):
+        """Explicitly adopt completed research, without approving or importing a script."""
+        with closing(self.connect()) as conn:
+            row = conn.execute("SELECT * FROM test_episode WHERE id=?", (key,)).fetchone()
+        if row is None or row["status"] != "completed" or not row["research"] or not row["result"]:
+            raise ValueError("Only a completed test episode can enter editorial review")
+        research = validate_dossier(json.loads(row["research"]))
+        package = json.loads(row["result"])
+        if package.get("research_digest") != fingerprint(research):
+            raise ValueError("Test preview and research digest do not match")
+        episode, state, _ = store.create_from_origin("test-preview:" + key, row["title"])
+        # Repeated handoffs open the existing record, never replace editorial work.
+        if state.current(Stage.RESEARCH) is not None:
+            return episode["id"]
+        try:
+            store.revise(episode["id"], Stage.RESEARCH, research, episode["version"])
+        except Conflict:
+            _, latest, _ = store.get(episode["id"])
+            if latest.current(Stage.RESEARCH) is None:
+                raise
+        return episode["id"]
 
     def enqueue(self, direction, minutes):
         direction = direction.strip()
