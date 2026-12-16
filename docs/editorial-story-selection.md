@@ -1,7 +1,9 @@
 # Story grouping and automatic research selection
 
 The opt-in selection worker groups recent candidates in the same category
-using conservative headline-token overlap. Groups rank by distinct hostnames
+using conservative headline-token overlap. A small explicit mapping normalizes
+publication verb variants (publish, release, announce) while retaining the
+three-shared-token and 60% Jaccard thresholds. Groups rank by distinct hostnames
 and article count, not factual importance. Hostnames are not proof of
 independent reporting. The daily Eastern budget defaults to three groups
 with at least two hostnames; automation defaults off. Selection and its

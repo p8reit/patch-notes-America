@@ -8,6 +8,17 @@ def test_similarity():
     assert similar("Agency publishes national energy storage report","National energy storage report published")
     assert not similar("Agency publishes national energy storage report","Local school opens new library")
 
+def test_publication_verb_variants():
+    assert similar("Agency releases national energy storage report",
+                   "National energy storage report released")
+    assert similar("Agency announces national energy storage report",
+                   "National energy storage report announced")
+    assert not similar("Agency publishes national energy storage report",
+                       "Agency published local school library report")
+    assert not similar("Agency releases national energy storage report",
+                       "Agency released regional hospital staffing report")
+
+
 def test_selection_persists(tmp_path):
     inbox = CandidateInbox(tmp_path / "candidates.sqlite3")
     inbox.initialize()

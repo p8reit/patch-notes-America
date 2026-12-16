@@ -6,8 +6,18 @@ import re
 STOP = set("the a an and or of for to in on at with by from is are was were as new how why what after before about says said will has have".split())
 
 
+# Explicit equivalences avoid aggressive stemming of unrelated headline words.
+TOKEN_EQUIVALENTS = {
+    "publishes": "publish", "published": "publish", "publishing": "publish",
+    "releases": "release", "released": "release", "releasing": "release",
+    "announces": "announce", "announced": "announce", "announcing": "announce",
+}
+
+
 def tokens(title):
-    return {word for word in re.findall(r"[a-z0-9]+",title.lower()) if len(word)>2 and word not in STOP}
+    return {TOKEN_EQUIVALENTS.get(word, word)
+            for word in re.findall(r"[a-z0-9]+", title.lower())
+            if len(word)>2 and word not in STOP}
 
 
 def similar(a,b):
