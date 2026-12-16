@@ -1,0 +1,46 @@
+{
+  "version": 1,
+  "default_host": "Wade Mercer",
+  "formats": {
+    "hotfix": {
+      "target_minutes": 25,
+      "minimum_minutes": 20,
+      "maximum_minutes": 30,
+      "positive_close": true
+    },
+    "deep_dive": {
+      "target_minutes": 40
+    },
+    "weekly_patch": {
+      "target_minutes": 40
+    },
+    "version_history": {
+      "target_minutes": 40
+    },
+    "changelog": {
+      "target_minutes": 40
+    },
+    "bug_report": {
+      "target_minutes": 40
+    },
+    "patch_notes_101": {
+      "target_minutes": 40
+    }
+  },
+  "estimated_words_per_minute": 140,
+  "cold_open_max_seconds": 25,
+  "hotfix_weekly_target": [
+    2,
+    3
+  ],
+  "rules": [
+    "Prefer primary evidence and independent corroboration.",
+    "Distinguish confirmed facts, allegations, projections and uncertainty.",
+    "Verify dates, quantities and technical calculations.",
+    "Maintain political neutrality without false equivalence.",
+    "Favor topic variety; reserve space stories for significant developments.",
+    "Use a fresh brief humorous call to action near the beginning.",
+    "Keep citations and production instructions outside spoken narration.",
+    "Require human review of research, script and release revisions."
+  ]
+}

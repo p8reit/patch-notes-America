@@ -1,0 +1,89 @@
+import json
+import pytest
+from app.editorial_workspace import Workspace
+
+
+class Writer:
+    model = "test"
+
+    def __call__(self, prompt):
+        if prompt.startswith("Prepare a draft research"):
+            sources = json.loads(prompt.split("INPUT JSON:\n", 1)[1])["sources"]
+            return json.dumps({"angle":"Energy","sources":[{k:v for k,v in s.items() if k!="excerpt"} for s in sources],
+                "claims":[{"id":"c","statement":"A report exists","status":"unverified"}]})
+        if prompt.startswith("Audit"):
+            return '{"findings":[]}'
+        return json.dumps({"transcript":"A report exists.","cold_open":"Welcome.","description":"Report.","image_prompt":"Blueprint"})
+
+
+def prepared(tmp_path):
+    ws = Workspace(tmp_path, Writer())
+    feeds = [{"name":host,"category":"energy","url":f"https://{host}/rss"} for host in ("example.org","example.com")]
+    ws.discovery.configure(False,"02:00",feeds)
+    ws.discovery.fetch = lambda url: f"<rss><channel><item><title>National energy storage report released</title><link>{url}/article</link></item></channel></rss>".encode()
+    ws.test_episode.collect = lambda c, now: {"id":c["id"],"title":c["title"],"url":c["url"],"retrieved_on":now.date().isoformat(),"excerpt":"Evidence "*1000}
+    return ws
+
+
+def test_one_click_test_is_isolated(tmp_path):
+    ws = prepared(tmp_path)
+    ws.apply({"token":ws.token,"action":"test_episode","direction":"energy","minutes":"5"})
+    with pytest.raises(ValueError, match="already"):
+        ws.test_episode.enqueue("",5)
+    assert ws.test_episode.tick()
+    job = ws.test_episode.records()[0]
+    assert job["status"] == "completed", job["detail"]
+    research = json.loads(job["research"])
+    assert len(research["source_excerpts"]) == 2
+    assert len(research["source_excerpts"][0]["excerpt"]) == 4000
+    assert json.loads(job["result"])["review"] == "reviewed"
+    assert not ws.store.list()
+    assert not ws.inbox.list()
+    assert not ws.discovery.policy()["enabled"]
+    assert not ws.selection.policy()["enabled"]
+    assert not ws.evidence.enabled()
+    assert not ws.research.enabled()
+    assert "Generate Test Episode" in ws.page()
+
+
+def test_insufficient_evidence_fails_without_ai(tmp_path):
+    ws = prepared(tmp_path)
+    def fail(*args, **kwargs):
+        raise OSError("unavailable")
+    ws.test_episode.collect = fail
+    ws.test_episode.enqueue("",5)
+    assert ws.test_episode.tick()
+    job = ws.test_episode.records()[0]
+    assert job["status"] == "failed"
+    assert "Insufficient" in job["detail"]
+    assert job["research"] is None
+    assert job["result"] is None
+
+
+def test_topic_mismatch(tmp_path):
+    ws = prepared(tmp_path)
+    ws.test_episode.enqueue("astronomy",5)
+    assert ws.test_episode.tick()
+    assert "No new matching" in ws.test_episode.records()[0]["detail"]
+
+
+def test_duplicate_test_story_rejected(tmp_path):
+    ws = prepared(tmp_path)
+    ws.test_episode.enqueue("",5)
+    assert ws.test_episode.tick()
+    assert ws.test_episode.records()[0]["status"] == "completed"
+    ws.discovery.fetch = lambda url: f"<rss><channel><item><title>National energy storage report releases</title><link>{url}/new-article</link></item></channel></rss>".encode()
+    ws.test_episode.enqueue("",5)
+    assert ws.test_episode.tick()
+    assert ws.test_episode.records()[0]["status"] == "failed"
+    assert "No new matching" in ws.test_episode.records()[0]["detail"]
+
+
+def test_topic_matches_non_anchor_category(tmp_path):
+    ws = prepared(tmp_path)
+    feeds = ws.discovery.policy()["feeds"]
+    feeds[0]["category"] = "business"
+    ws.discovery.configure(False,"02:00",feeds)
+    ws.test_episode.enqueue("business",5)
+    assert ws.test_episode.tick()
+    assert ws.test_episode.records()[0]["status"] == "completed"

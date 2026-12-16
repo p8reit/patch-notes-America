@@ -480,3 +480,84 @@ Clip prompts default to photography but allow explicit producer styles while
 retaining fictional-person and no-text constraints. Hosted cost, local memory,
 latency and face-quality limits are documented in README; target-GPU validation
 is distinct from mocked tests.
+
+## Editorial workflow foundation (development branch)
+
+The isolated editorial domain and SQLite event store provide episode identities,
+revision digests, ordered approval gates and historical events. Research dossier
+validation and versioned policy configuration are available independently of
+existing production routes. A local operator CLI supports research and script
+review; it cannot authorize a release. See [editorial storage](editorial-storage.md),
+[research dossiers](editorial-research.md) and [operator workflow](editorial-operator.md).
+The existing browser, render queues, storage paths and service contracts are
+unchanged. Browser integration and actual production orchestration remain future work.
+
+### Candidate discovery foundation
+
+Configured RSS/Atom discovery produces unverified candidates. An isolated candidate inbox stores discovery metadata and selection/dismissal decisions in a separate SQLite file. Research prompt helpers bind model-returned source metadata to supplied excerpts. These library components are not yet connected to the browser or an automated model workflow. See [discovery](editorial-discovery.md) and [candidate inbox](editorial-candidates.md).
+
+### Local browser editorial lab
+
+An isolated loopback-only standard-library HTTP workspace provides candidate import and decisions, episode creation, research/script editing, revision review and human confirmation using the existing editorial stores. It is a trusted single-user development interface, not a production authentication boundary. Existing studio routes remain unchanged. See [browser lab](editorial-browser-lab.md).
+
+### Local editorial generation
+
+The optional loopback Ollama adapter in the browser lab generates research drafts from supplied excerpts and Hotfix scripts from approved research. Validated model JSON is saved directly as an unapproved editorial revision with optimistic concurrency checks. No production rendering or deployment changes. See [local writer](editorial-local-writer.md).
+
+### Scheduled editorial writing
+
+The local lab has a separate durable writing queue with Eastern-time one-shot schedules, serialized local model execution, stale revision rejection and explicit interrupted-job handling. See [scheduler](editorial-scheduler.md). Existing production queues are unchanged.
+
+The writing queue also stores an opt-in recurring weekday/start-time policy. A reconciliation pass admits approved research without scripts once per editorial version, preserving manual jobs and terminal decisions. This is not yet recurring story creation or cross-service GPU coordination.
+
+### Scheduled discovery
+
+The local lab runs an optional daily feed discovery worker, persisting policy and run history in discovery.sqlite3 and importing candidates directly into the inbox. Discovery requires no AI or GPU. A manual Run discovery now action queues a separate run using saved feeds without consuming the daily schedule. See [scheduled discovery](editorial-discovery-worker.md).
+
+### Article evidence collection
+
+An opt-in worker retrieves selected candidate articles through the existing restricted HTTPS transport, extracts bounded text and persists evidence and failures in evidence.sqlite3. Evidence remains unverified. See [article evidence](editorial-evidence.md).
+
+### Heuristic story selection
+
+Optional daily-budgeted candidate grouping and selection admits related articles for evidence collection, without granting research approval. See [story selection](editorial-story-selection.md).
+
+### Autonomous research drafts
+
+An optional worker connects persisted automatic story selections and collected evidence to idempotent episode creation and the existing local research generator. Dossiers remain unapproved; no production integration. See [research worker](editorial-research-worker.md).
+
+### Model-assisted script consistency review
+
+An optional worker checks unapproved scripts against approved research, makes bounded corrections, persists revision-linked reports and leaves human approval unchanged. See [verification](editorial-verification.md).
+
+### Editorial feedback and approval readiness
+
+Persistent editor-requested revision jobs use the local writer and optimistic version checks. The lab browser holds approval during pending feedback and, when verification is enabled, requires a reviewed report for the exact current script. See [editorial feedback](editorial-feedback.md).
+
+### Shared production GPU integration (opt-in)
+
+The alternate app factory integrates editorial inference into the existing process-local FIFO and planner lease while preserving normal production startup and loopback lab access. See [shared GPU integration](editorial-shared-gpu.md).
+
+### Approved-script production handoff
+
+Opt-in integrated render worker calls the existing durable audio submission function, recording exact editorial revision linkage and refusing ambiguous retries. See [render handoff](editorial-render.md).
+
+### Editorial audio QA
+
+Integrated mode inspects completed linked renders read-only, checks revision and normalized text consistency, chunk integrity and decoded MP3 duration/levels, and stores artifact fingerprints in qa.sqlite3. See [audio QA](editorial-audio-qa.md).
+
+### Unpublished release review
+
+Integrated lab prepares a revision-bound release manifest from completed QA and approved editorial documents; final confirmation and warning acknowledgement revalidate artifact hashes. No publishing or artwork packaging. See [release review](editorial-release.md).
+
+### Stabilization and render reconciliation
+
+New render intents retain the exact submission request and admission time in a separate additive table. Explicit reconciliation can adopt a uniquely matching durable render; ambiguous outcomes remain held. See [acceptance checklist](editorial-acceptance.md).
+
+The editorial story inbox also permits explicit selection of a current multi-host story group while recurring selection is disabled. The existing evidence and research workers must be enabled; manual selection never grants approval.
+
+### Non-production script previews
+The editorial lab can queue a script preview against an existing research dossier without requiring research approval. Preview jobs and consistency reports are stored separately in preview.sqlite3, bound to the episode version and research digest. They never create production script revisions, approvals or render requests. A changed episode makes an earlier preview historical; interrupted work requires a new request.
+
+### One-shot test episodes
+Generate Test Episode snapshots saved feeds and queues isolated work in test-episode.sqlite3. It uses the existing restricted discovery and article collectors, deterministic story ranking, research schema and shared in-memory preview builder. Optional topic keywords filter discovered headlines/categories, not an external web search. A maximum of three groups and eight articles per group are attempted; at least two distinct accessible hosts are required and at most three 4,000-character excerpts enter research. Research and final preview remain in the test database, never in production revisions or the candidate inbox. No recurring policies are changed. Queued work survives restart; active work is marked interrupted. Up to 200 completed test records provide duplicate hints: normalized identical titles, strong headline overlap, and reused source URLs. This is not semantic or published-episode deduplication. Cross-category grouping uses a stricter four-token/75% Jaccard threshold. Topic filtering considers all group member titles and categories.
