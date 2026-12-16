@@ -61,6 +61,7 @@ class Workspace:
         self.mutation_lock = RLock()
         self.render = None
         self.qa = None
+        self.release = None
         self.verification.skip_episode = self.feedback.pending
 
     def page(self, episode_id="", message="", submitted=None):
@@ -210,6 +211,23 @@ class Workspace:
                     body = fields + hidden("revision", revision["number"]) + hidden("digest", revision["digest"])
                     body += f'<p>Revision {revision["number"]} · SHA-256 <small>{esc(revision["digest"])}</small></p><label><input type="checkbox" name="confirm" value="yes" required> I have reviewed this exact document and approve it.</label><button>Approve {stage}</button>'
                     h.append(form(self.token, "approve", body))
+            if self.release is not None:
+                h.append('<h3>Final release review</h3><p>Audio package only. Artwork and publishing are not connected.</p>')
+                fields = hidden("id",episode_id)+hidden("version",record["version"])
+                h.append(form(self.token,"prepare_release",fields+'<button>Prepare or refresh release package</button>'))
+                release = next((r for r in record["revisions"] if r["stage"]=="release"),None)
+                if release:
+                    doc=record["payloads"]["release"]
+                    h.append(f'<details open><summary>Exact release package</summary><pre>{esc(pretty(doc))}</pre></details>')
+                    if "release" in approved:
+                        ready,detail=self.release.readiness(episode_id)
+                        h.append(f'<p>{esc(detail)}</p>')
+                    else:
+                        body=fields+hidden("revision",release["number"])+hidden("digest",release["digest"])
+                        body+='<label><input type="checkbox" name="confirm" value="yes" required> I reviewed the package and listened to the final audio.</label>'
+                        if doc["qa"]["warnings"]:
+                            body+='<label><input type="checkbox" name="warnings" value="yes" required> I reviewed and accept the listed QA warnings.</label>'
+                        h.append(form(self.token,"approve_release",body+'<button>Approve unpublished release</button>'))
             h.append('<h3>Revision history</h3>')
             for event in self.store.history(episode_id):
                 h.append(f'<details><summary>{esc(event["created_at"])} · {esc(event["kind"])} · {esc(event["stage"])}</summary><pre>{esc(pretty(event))}</pre></details>')
@@ -224,6 +242,18 @@ class Workspace:
         if not secrets.compare_digest(fields.get("token", ""), self.token):
             raise PermissionError("Invalid request token")
         action = fields["action"]
+        if action in ("prepare_release","approve_release"):
+            if self.release is None:
+                raise ValueError("Integrated production mode required")
+            key,version=fields["id"],int(fields["version"])
+            if action=="prepare_release":
+                self.release.prepare(key,version)
+                return key,"Release package prepared; human review required."
+            if fields.get("confirm")!="yes":
+                raise ValueError("Explicit release review confirmation required")
+            expected=Revision(Stage.RELEASE,fields["digest"],int(fields["revision"]))
+            self.release.approve(key,version,expected,getpass.getuser(),fields.get("warnings")=="yes")
+            return key,"Exact release package approved; nothing published."
         if action == "retry_qa":
             if self.qa is None:
                 raise ValueError("Integrated production mode required")
@@ -386,7 +416,7 @@ def handler_for(workspace, port):
                 self.send_error(403)
                 return
             except (ValueError, KeyError, TypeError) as exc:
-                episode = fields.get("id", "") if fields.get("action") in ("revise", "approve", "generate", "schedule", "feedback", "retry_verification") else ""
+                episode = fields.get("id", "") if fields.get("action") in ("revise", "approve", "generate", "schedule", "feedback", "retry_verification", "prepare_release", "approve_release") else ""
                 try:
                     self.send_page(workspace.page(episode, str(exc), fields), 400)
                 except KeyError:

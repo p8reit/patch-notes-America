@@ -545,3 +545,7 @@ Opt-in integrated render worker calls the existing durable audio submission func
 ### Editorial audio QA
 
 Integrated mode inspects completed linked renders read-only, checks revision and normalized text consistency, chunk integrity and decoded MP3 duration/levels, and stores artifact fingerprints in qa.sqlite3. See [audio QA](editorial-audio-qa.md).
+
+### Unpublished release review
+
+Integrated lab prepares a revision-bound release manifest from completed QA and approved editorial documents; final confirmation and warning acknowledgement revalidate artifact hashes. No publishing or artwork packaging. See [release review](editorial-release.md).
