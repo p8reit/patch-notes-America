@@ -11,7 +11,7 @@ from uuid import uuid4
 from app.editorial_discovery import discover
 from app.editorial_discovery_worker import validate_feeds
 from app.editorial_article import collect_article
-from app.editorial_story_rank import rank_stories, tokens
+from app.editorial_story_rank import rank_stories, tokens, same_story
 from app.editorial_local_writer import load_policy
 from app.editorial_research_prompt import research_prompt, request_research
 from app.editorial_preview import build_preview
@@ -85,7 +85,7 @@ class TestEpisodeWorker:
                 return False
             job = dict(row)
             conn.execute("UPDATE test_episode SET status='discovering' WHERE id=?", (job["id"],))
-            previous = {r[0] for r in conn.execute("SELECT title FROM test_episode WHERE status='completed'")}
+            previous = [dict(r) for r in conn.execute("SELECT title,research FROM test_episode WHERE status='completed' ORDER BY rowid DESC LIMIT 200")]
         key = job["id"]
         diagnostics = []
         try:
@@ -95,11 +95,24 @@ class TestEpisodeWorker:
             self.update(key, "discovering", diagnostics=json.dumps(diagnostics))
             items = [{"id": c["id"], "payload": c, "first_seen": now.isoformat()}
                      for c in found["candidates"]]
-            groups = [g for g in rank_stories(items, now) if g["domains"] >= 2 and g["title"] not in previous]
+            previous_titles = [r["title"] for r in previous if r["title"]]
+            previous_urls = set()
+            for record in previous:
+                if record["research"]:
+                    previous_urls.update(s["url"] for s in json.loads(record["research"]).get("source_excerpts", []))
+            groups = [g for g in rank_stories(items, now) if g["domains"] >= 2
+                      and not any(same_story(g["title"], title) for title in previous_titles)
+                      and not any(m["payload"]["url"] in previous_urls for m in g["members"])]
             direction = tokens(job["direction"])
             if direction:
-                groups = [g for g in groups if direction & tokens(g["title"] + " " + g["category"])]
-                groups.sort(key=lambda g: (-len(direction & tokens(g["title"] + " " + g["category"])), -g["score"]))
+                def topic_score(group):
+                    matched = set()
+                    for member in group["members"]:
+                        candidate = member["payload"]
+                        matched.update(direction & tokens(candidate["title"] + " " + candidate["category"]))
+                    return len(matched)
+                groups = [g for g in groups if topic_score(g)]
+                groups.sort(key=lambda g: (-topic_score(g), -g["score"], g["title"]))
             if not groups:
                 raise ValueError("No new matching multi-host story in configured feeds; try a broader topic or more feeds")
             # Try a bounded number of groups and article requests, never fabricate missing evidence.

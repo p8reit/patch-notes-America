@@ -65,3 +65,25 @@ def test_topic_mismatch(tmp_path):
     ws.test_episode.enqueue("astronomy",5)
     assert ws.test_episode.tick()
     assert "No new matching" in ws.test_episode.records()[0]["detail"]
+
+
+def test_duplicate_test_story_rejected(tmp_path):
+    ws = prepared(tmp_path)
+    ws.test_episode.enqueue("",5)
+    assert ws.test_episode.tick()
+    assert ws.test_episode.records()[0]["status"] == "completed"
+    ws.discovery.fetch = lambda url: f"<rss><channel><item><title>National energy storage report releases</title><link>{url}/new-article</link></item></channel></rss>".encode()
+    ws.test_episode.enqueue("",5)
+    assert ws.test_episode.tick()
+    assert ws.test_episode.records()[0]["status"] == "failed"
+    assert "No new matching" in ws.test_episode.records()[0]["detail"]
+
+
+def test_topic_matches_non_anchor_category(tmp_path):
+    ws = prepared(tmp_path)
+    feeds = ws.discovery.policy()["feeds"]
+    feeds[0]["category"] = "business"
+    ws.discovery.configure(False,"02:00",feeds)
+    ws.test_episode.enqueue("business",5)
+    assert ws.test_episode.tick()
+    assert ws.test_episode.records()[0]["status"] == "completed"

@@ -1,7 +1,6 @@
 # Story grouping and automatic research selection
 
-The opt-in selection worker groups recent candidates in the same category
-using conservative headline-token overlap. A small explicit mapping normalizes
+The opt-in selection worker groups recent candidates using conservative headline-token overlap. Cross-category matches require at least four shared tokens and 75% Jaccard similarity; within-category thresholds remain unchanged. A small explicit mapping normalizes
 publication verb variants (publish, release, announce) while retaining the
 three-shared-token and 60% Jaccard thresholds. Groups rank by distinct hostnames
 and article count, not factual importance. Hostnames are not proof of
