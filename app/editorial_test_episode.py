@@ -69,6 +69,54 @@ class TestEpisodeWorker:
                 raise
         return episode["id"]
 
+    def linked_script(self, episode_id, store, research_digest):
+        """Find the exact reviewed test draft associated with this episode."""
+        origin = store.origin_for(episode_id)
+        if not origin or not origin.startswith("test-preview:"):
+            return None
+        with closing(self.connect()) as conn:
+            row = conn.execute("SELECT * FROM test_episode WHERE id=?",
+                               (origin.removeprefix("test-preview:"),)).fetchone()
+        if row is None or row["status"] != "completed" or not row["research"] or not row["result"]:
+            return None
+        research = validate_dossier(json.loads(row["research"]))
+        package = json.loads(row["result"])
+        if fingerprint(research) != research_digest or package.get("research_digest") != research_digest:
+            return None
+        script = package.get("script")
+        passes = package.get("passes")
+        if not isinstance(script, dict) or not isinstance(passes, list) or not passes:
+            return None
+        if package.get("review") != "reviewed" or passes[-1].get("digest") != fingerprint(script):
+            return None
+        findings = passes[-1].get("findings")
+        if not isinstance(findings, list) or any(
+                not isinstance(f, dict) or f.get("severity") != "advisory" for f in findings):
+            return None
+        generation = script.get("generation")
+        if not isinstance(generation, dict) or generation.get("research_digest") != research_digest:
+            return None
+        if any(not isinstance(script.get(k), str) or not script[k].strip()
+               for k in ("transcript", "cold_open", "description", "image_prompt")):
+            return None
+        if len(script["image_prompt"]) > 2000:
+            return None
+        return script
+
+    def adopt_script(self, episode_id, store, version, expected_digest):
+        """Adopt only the first draft; production review and approval remain mandatory."""
+        episode, state, _ = store.get(episode_id)
+        if episode["version"] != version:
+            raise Conflict("Episode changed; reload before adopting the preview")
+        if not state.approved(Stage.RESEARCH):
+            raise ValueError("Approve the exact research before adopting a script")
+        if state.current(Stage.SCRIPT) is not None:
+            raise ValueError("An existing script must not be overwritten")
+        script = self.linked_script(episode_id, store, state.current(Stage.RESEARCH).digest)
+        if script is None or fingerprint(script) != expected_digest:
+            raise ValueError("No matching reviewed test script for the approved research")
+        return store.revise(episode_id, Stage.SCRIPT, script, version)
+
     def enqueue(self, direction, minutes):
         direction = direction.strip()
         if self.writer is None:

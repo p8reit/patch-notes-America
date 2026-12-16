@@ -112,3 +112,50 @@ def test_handoff_preserves_editorial_approvals_and_edits(tmp_path):
     assert ws.store.get(key)[0]["version"] == 2
     with pytest.raises(PermissionError):
         ws.apply({"action":"handoff_test","job":job})
+
+
+def test_adopt_exact_test_script(tmp_path):
+    from app.editorial_workflow import Stage, fingerprint
+    ws = prepared(tmp_path)
+    job = ws.test_episode.enqueue("",5)
+    assert ws.test_episode.tick()
+    key = ws.test_episode.handoff(job, ws.store)
+    package = json.loads(ws.test_episode.records()[0]["result"])
+    script = package["script"]
+    fields = dict(token=ws.token, action="adopt_test_script", id=key, version="1",
+                  digest=fingerprint(script), confirm="yes")
+    with pytest.raises(ValueError, match="Approve"):
+        ws.apply(fields)
+    _, state, _ = ws.store.get(key)
+    ws.store.approve(key, Stage.RESEARCH, state.current(Stage.RESEARCH), "human", 1)
+    fields["version"] = "2"
+    assert "Adopt test script" in ws.page(key)
+    with pytest.raises(ValueError, match="confirmation"):
+        ws.apply({**fields,"confirm":""})
+    with pytest.raises(ValueError, match="matching"):
+        ws.apply({**fields,"digest":"wrong"})
+    ws.apply(fields)
+    episode, state, payloads = ws.store.get(key)
+    assert episode["version"] == 3
+    assert payloads["script"] == script
+    assert state.approved(Stage.RESEARCH)
+    assert not state.approved(Stage.SCRIPT)
+    assert not ws.verification.ready(key, state.current(Stage.SCRIPT))
+    with pytest.raises(ValueError, match="overwritten"):
+        ws.apply({**fields,"version":"3"})
+    assert ws.store.get(key)[0]["version"] == 3
+
+
+def test_adoption_rejects_changed_research(tmp_path):
+    from app.editorial_workflow import Stage, fingerprint
+    ws = prepared(tmp_path)
+    job = ws.test_episode.enqueue("",5)
+    assert ws.test_episode.tick()
+    key = ws.test_episode.handoff(job, ws.store)
+    script = json.loads(ws.test_episode.records()[0]["result"])["script"]
+    research = ws.store.get(key)[2]["research"]
+    _, state, _ = ws.store.revise(key, Stage.RESEARCH, {**research,"angle":"Revised"}, 1)
+    ws.store.approve(key, Stage.RESEARCH, state.current(Stage.RESEARCH), "human", 2)
+    with pytest.raises(ValueError, match="matching"):
+        ws.test_episode.adopt_script(key, ws.store, 3, fingerprint(script))
+    assert ws.store.get(key)[1].current(Stage.SCRIPT) is None

@@ -11,7 +11,7 @@ from urllib.parse import parse_qs, urlencode, urlsplit
 from app.editorial_candidates import CandidateInbox
 from app.editorial_research import validate_dossier
 from app.editorial_store import EditorialStore, snapshot
-from app.editorial_workflow import Stage, Revision
+from app.editorial_workflow import Stage, Revision, fingerprint
 from app.editorial_local_writer import LocalWriter, generate_script, generate_research
 from app.editorial_scheduler import WritingQueue, scheduled_time, EASTERN
 from datetime import datetime
@@ -196,6 +196,17 @@ class Workspace:
                 h.append(f'<p>Editorial feedback · {esc(job["stage"])} · {esc(job["status"])} · {esc(job["detail"])}</p><pre>{esc(job["feedback"])}</pre>')
                 if job["status"]=="queued":
                     h.append(form(self.token,"cancel_feedback",hidden("job",job["id"])+'<button>Cancel feedback</button>'))
+            research_revision = next((r for r in record["revisions"] if r["stage"] == "research"), None)
+            if ("research" in approved and research_revision and not record["payloads"].get("script")
+                    and not self.feedback.pending(episode_id)):
+                draft = self.test_episode.linked_script(episode_id, self.store, research_revision["digest"])
+                if draft is not None:
+                    digest = fingerprint(draft)
+                    h.append('<h3>Adopt reviewed test script</h3><p>Imports the exact preview as an unapproved script. Production verification and human approval still apply.</p>')
+                    h.append(f'<details><summary>Exact preview script · SHA-256 {esc(digest)}</summary><pre>{esc(pretty(draft))}</pre></details>')
+                    body = hidden("id", episode_id) + hidden("version", record["version"]) + hidden("digest", digest)
+                    body += '<label><input type="checkbox" name="confirm" value="yes" required> Import this exact draft for production review.</label><button>Adopt test script</button>'
+                    h.append(form(self.token, "adopt_test_script", body))
             h.append('<h3>AI script preview (not for production)</h3><p>Preview generation does not approve research or create a production script. Refresh for progress.</p>')
             if self.writer is not None and record["payloads"].get("research"):
                 fields = hidden("id", episode_id) + hidden("version", record["version"])
@@ -350,6 +361,14 @@ class Workspace:
         if action == "cancel_job":
             self.queue.cancel(fields["job"])
             return "", "Job cancelled."
+        if action == "adopt_test_script":
+            if fields.get("confirm") != "yes":
+                raise ValueError("Explicit draft adoption confirmation required")
+            key = fields["id"]
+            if self.feedback.pending(key):
+                raise ValueError("Wait for pending editorial feedback")
+            self.test_episode.adopt_script(key, self.store, int(fields["version"]), fields["digest"])
+            return key, "Test script imported as an unapproved revision."
         if action == "handoff_test":
             key = self.test_episode.handoff(fields["job"], self.store)
             return key, "Test research ready for human editorial review."
@@ -475,7 +494,7 @@ def handler_for(workspace, port):
                 self.send_error(403)
                 return
             except (ValueError, KeyError, TypeError) as exc:
-                episode = fields.get("id", "") if fields.get("action") in ("revise", "approve", "generate", "schedule", "feedback", "retry_verification", "prepare_release", "approve_release", "reconcile_render") else ""
+                episode = fields.get("id", "") if fields.get("action") in ("revise", "approve", "generate", "schedule", "feedback", "retry_verification", "prepare_release", "approve_release", "reconcile_render", "adopt_test_script") else ""
                 try:
                     self.send_page(workspace.page(episode, str(exc), fields), 400)
                 except KeyError:

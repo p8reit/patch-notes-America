@@ -82,6 +82,13 @@ class EditorialStore:
             conn.execute("INSERT INTO editorial_origin VALUES (?,?)",(origin,episode_id))
             return self._read(conn,episode_id)
 
+    def origin_for(self, episode_id):
+        """Read a stable source identity without creating or changing an episode."""
+        with self._connection() as conn:
+            row = conn.execute("SELECT origin FROM editorial_origin WHERE episode_id=?",
+                               (episode_id,)).fetchone()
+            return row["origin"] if row else None
+
     def create(self, title):
         title = title.strip()
         if not title or len(title) > 500:
