@@ -65,3 +65,17 @@ def test_manual_discovery_preserves_daily_schedule(tmp_path):
     assert reopened.tick(now)
     assert not reopened.tick(now)
     assert len(inbox.list()) == 1
+
+
+def test_feed_health_persisted_and_reopened(tmp_path):
+    import json
+    inbox = CandidateInbox(tmp_path/"candidates.sqlite3")
+    inbox.initialize()
+    worker = DiscoveryWorker(tmp_path/"discovery.sqlite3",inbox,lambda _: RSS)
+    worker.configure(False,"02:00",FEEDS)
+    worker.request_now()
+    assert worker.tick()
+    reopened = DiscoveryWorker(worker.path,inbox)
+    report = json.loads(reopened.history()[0]["detail"])
+    assert report["feeds"][0]["status"] == "ok"
+    assert report["feeds"][0]["added"] == 1

@@ -163,7 +163,7 @@ class TestEpisodeWorker:
         try:
             now = datetime.now(timezone.utc)
             found = discover(json.loads(job["feeds"]), self.discovery.fetch, now=now)
-            diagnostics.extend(found["errors"])
+            diagnostics.extend({"kind": "feed", **report} for report in found["feed_health"])
             self.update(key, "discovering", diagnostics=json.dumps(diagnostics))
             items = [{"id": c["id"], "payload": c, "first_seen": now.isoformat()}
                      for c in found["candidates"]]
@@ -172,9 +172,12 @@ class TestEpisodeWorker:
             for record in previous:
                 if record["research"]:
                     previous_urls.update(s["url"] for s in json.loads(record["research"]).get("source_excerpts", []))
-            groups = [g for g in rank_stories(items, now) if g["domains"] >= 2
-                      and not any(same_story(g["title"], title) for title in previous_titles)
+            ranked = rank_stories(items, now)
+            multi_host = [g for g in ranked if g["domains"] >= 2]
+            groups = [g for g in multi_host
+                      if not any(same_story(g["title"], title) for title in previous_titles)
                       and not any(m["payload"]["url"] in previous_urls for m in g["members"])]
+            before_topic = len(groups)
             direction = tokens(job["direction"])
             if direction:
                 def topic_score(group):
@@ -185,6 +188,11 @@ class TestEpisodeWorker:
                     return len(matched)
                 groups = [g for g in groups if topic_score(g)]
                 groups.sort(key=lambda g: (-topic_score(g), -g["score"], g["title"]))
+            diagnostics.append({"kind": "selection", "candidates": len(items),
+                                "story_groups": len(ranked), "multi_host_groups": len(multi_host),
+                                "duplicates_excluded": len(multi_host) - before_topic,
+                                "topic_matches": len(groups)})
+            self.update(key, "discovering", diagnostics=json.dumps(diagnostics, ensure_ascii=False))
             if not groups:
                 raise ValueError("No new matching multi-host story in configured feeds; try a broader topic or more feeds")
             # Try a bounded number of groups and article requests, never fabricate missing evidence.
@@ -207,7 +215,7 @@ class TestEpisodeWorker:
                         sources.append(source)
                         hosts.add(host)
                     except Exception as exc:
-                        diagnostics.append({"source": candidate["url"], "error": str(exc)[:300]})
+                        diagnostics.append({"kind": "article", "source": candidate["url"], "error": str(exc)[:300]})
                     if len(sources) == MAX_SOURCES:
                         break
                 if len(sources) >= 2:

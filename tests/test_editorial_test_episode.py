@@ -159,3 +159,16 @@ def test_adoption_rejects_changed_research(tmp_path):
     with pytest.raises(ValueError, match="matching"):
         ws.test_episode.adopt_script(key, ws.store, 3, fingerprint(script))
     assert ws.store.get(key)[1].current(Stage.SCRIPT) is None
+
+
+def test_topic_failure_retains_diagnostics(tmp_path):
+    ws = prepared(tmp_path)
+    ws.test_episode.enqueue("astronomy",5)
+    assert ws.test_episode.tick()
+    diagnostics = json.loads(ws.test_episode.records()[0]["diagnostics"])
+    assert len([d for d in diagnostics if d["kind"] == "feed"]) == 2
+    selection = next(d for d in diagnostics if d["kind"] == "selection")
+    assert selection["candidates"] == 2
+    assert selection["multi_host_groups"] == 1
+    assert selection["topic_matches"] == 0
+    assert "Eligible" in ws.page()

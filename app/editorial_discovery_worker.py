@@ -114,7 +114,7 @@ class DiscoveryWorker:
             count = self.inbox.ingest(result["candidates"])
             if result["errors"]:
                 status = "partial" if len(result["errors"]) < len(policy["feeds"]) else "failed"
-                detail = json.dumps(result["errors"], ensure_ascii=False)
+            detail = json.dumps({"feeds": result["feed_health"], "errors": result["errors"]}, ensure_ascii=False)
         except Exception as exc:
             status, detail = "failed", str(exc)[:1000]
         with closing(self.connect()) as conn, conn:

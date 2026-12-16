@@ -10,6 +10,7 @@ from hashlib import sha256
 from html import unescape
 from urllib.parse import urlsplit, urlunsplit
 import re
+from time import monotonic
 import xml.etree.ElementTree as ET
 
 MAX_FEED_BYTES = 2_000_000
@@ -99,17 +100,32 @@ def discover(feeds, fetch, *, now=None, max_age_days=14):
     remain visible but rank below dated candidates. No item is factual evidence.
     """
     now = now or datetime.now(timezone.utc)
-    candidates, errors = {}, []
+    candidates, errors, health = {}, [], []
     for feed in feeds:
+        start = monotonic()
+        report = {"source": feed.get("name", "unknown"), "category": feed.get("category", ""),
+                  "url": feed.get("url", ""), "status": "ok", "parsed": 0,
+                  "eligible": 0, "added": 0, "detail": ""}
         try:
             items = parse_feed(fetch(feed["url"]), feed["name"], feed["category"])
+            report["parsed"] = len(items)
             for item in items:
                 if item.published_at:
                     age = (now - datetime.fromisoformat(item.published_at)).total_seconds()
                     if age < -86400 or age > max_age_days * 86400:
                         continue
-                candidates.setdefault(item.id, item)
+                report["eligible"] += 1
+                if item.id not in candidates:
+                    candidates[item.id] = item
+                    report["added"] += 1
+            if not report["eligible"]:
+                report["status"] = "empty"
+                report["detail"] = "No eligible recent articles"
         except (ValueError, OSError, ET.ParseError, KeyError) as exc:
             errors.append({"source": feed.get("name", "unknown"), "error": str(exc)})
+            report["status"] = "failed"
+            report["detail"] = str(exc)[:500]
+        report["elapsed_ms"] = round((monotonic() - start) * 1000)
+        health.append(report)
     ranked = sorted(candidates.values(), key=lambda c: c.published_at or "", reverse=True)
-    return {"candidates": [asdict(c) for c in ranked], "errors": errors}
+    return {"candidates": [asdict(c) for c in ranked], "errors": errors, "feed_health": health}

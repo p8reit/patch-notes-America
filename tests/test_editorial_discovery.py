@@ -46,3 +46,20 @@ def test_private_dns_rejected(monkeypatch):
     monkeypatch.setattr("socket.getaddrinfo", lambda *a, **kw: [(2, 1, 6, "", ("127.0.0.1", 443))])
     with pytest.raises(ValueError, match="public"):
         public_addresses("example.org")
+
+
+def test_feed_health_distinguishes_empty_duplicate_and_failed():
+    feeds = [{"url":url,"name":url,"category":"engineering"} for url in ["a","b","empty","bad"]]
+    def fetch(url):
+        if url == "bad":
+            raise OSError("offline")
+        if url == "empty":
+            return b"<rss><channel/></rss>"
+        return RSS
+    result = discover(feeds,fetch,now=datetime(2026,12,15,15,tzinfo=timezone.utc))
+    reports = result["feed_health"]
+    assert [r["status"] for r in reports] == ["ok","ok","empty","failed"]
+    assert [r["eligible"] for r in reports] == [1,1,0,0]
+    assert [r["added"] for r in reports] == [1,0,0,0]
+    assert reports[-1]["detail"] == "offline"
+    assert result["errors"] == [{"source":"bad","error":"offline"}]

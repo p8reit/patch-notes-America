@@ -41,6 +41,18 @@ def pretty(value):
     return json.dumps(value, ensure_ascii=False, indent=2)
 
 
+def feed_health_html(reports):
+    if not reports:
+        return ""
+    h = ['<table style="width:100%;text-align:left;border-collapse:collapse"><thead><tr><th>Feed</th><th>Status</th><th>Parsed</th><th>Eligible</th><th>Added</th><th>ms</th></tr></thead><tbody>']
+    for report in reports:
+        name = f'{report["source"]} · {report["category"]}'
+        h.append(f'<tr><td title="{esc(report["url"])}">{esc(name)}</td><td>{esc(report["status"])} · {esc(report["detail"])}</td>'
+                 f'<td>{esc(report["parsed"])}</td><td>{esc(report["eligible"])}</td><td>{esc(report["added"])}</td><td>{esc(report["elapsed_ms"])}</td></tr>')
+    h.append('</tbody></table>')
+    return "".join(h)
+
+
 def form(token, action, body):
     return f'<form method="post" action="/">{hidden("token", token)}{hidden("action", action)}{body}</form>'
 
@@ -85,9 +97,16 @@ class Workspace:
                 h.append(form(self.token, "handoff_test", hidden("job", job["id"]) +
                               '<button>Open research in editorial review</button>'))
                 h.append('<p>Imports research only. The preview remains separate; normal script and release approvals still apply.</p>')
-            for field, label in (("research","Unapproved research"),("result","Preview script and consistency review"),("diagnostics","Feed and article diagnostics")):
+            for field, label in (("research","Unapproved research"),("result","Preview script and consistency review")):
                 if job[field]:
                     h.append(f'<h3>{label}</h3><pre>{esc(pretty(json.loads(job[field])))}</pre>')
+            diagnostics = json.loads(job["diagnostics"])
+            if diagnostics:
+                h.append('<h3>Feed and article diagnostics</h3>')
+                h.append(feed_health_html([d for d in diagnostics if d.get("kind") == "feed"]))
+                other = [d for d in diagnostics if d.get("kind") != "feed"]
+                if other:
+                    h.append(f'<pre>{esc(pretty(other))}</pre>')
             h.append('</details>')
         h.append('</section>')
         h.append('<section><h2>Scheduled writing</h2><p>Times are Eastern. Refresh to see progress.</p>')
@@ -120,7 +139,16 @@ class Workspace:
             h.append(form(self.token, "discovery_now", '<button>Run discovery now</button>'))
             h.append('<p>Uses saved feeds even when the daily schedule is disabled. Refresh for run progress. Downstream automation follows its own policies.</p>')
         for run in self.discovery.history():
-            h.append(f'<p>{esc(run["day"])} · {esc(run["status"])} · {run["count"]} candidates · {esc(run["detail"])}</p>')
+            h.append(f'<details><summary>{esc(run["day"])} · {esc(run["status"])} · {run["count"]} candidates</summary>')
+            try:
+                report = json.loads(run["detail"])
+            except ValueError:
+                report = None
+            if isinstance(report, dict) and "feeds" in report:
+                h.append(feed_health_html(report["feeds"]))
+            elif run["detail"]:
+                h.append(f'<pre>{esc(run["detail"])}</pre>')
+            h.append('</details>')
         checked = " checked" if self.evidence.enabled() else ""
         h.append(form(self.token, "evidence_policy", f'<label><input type="checkbox" name="enabled" value="yes"{checked}> Automatically collect selected article evidence</label><button>Save evidence policy</button>'))
         selection = self.selection.policy()

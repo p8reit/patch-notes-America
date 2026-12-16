@@ -13,3 +13,5 @@ data directory. Run discovery now queues a separate persistent manual run using 
 Feed headlines and summaries are unverified discovery material; full article
 collection and automated research synthesis remain separate future work.
 No production routes or deployment settings are changed.
+
+Per-feed reports distinguish successful, empty and failed retrieval, and retain parsed, eligible and newly deduplicated-in-run counts, elapsed milliseconds and error details. Reports use the existing discovery run detail field; legacy string and error-list history remains readable. One-shot test episodes also retain feed reports and group-selection counts. These are observations from the last run, not continuous availability guarantees.
