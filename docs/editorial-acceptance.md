@@ -61,3 +61,5 @@ matching test script if eligible. Run normal production verification before
 script approval. Repeating handoff must not overwrite existing edits. Check that
 changed research blocks adoption. Repeat with a 25-minute target only after
 the short preview passes. Compare actual word count against the 140 WPM target.
+
+For the consolidated preview candidate, run `PYTHON=.venv/bin/python bash scripts/editorial-preflight.sh <full-commit-sha>` from a clean isolated worktree with its existing dependencies installed. The preflight runs editorial and full regression suites, dependency and syntax checks, and verifies the worktree. It never starts services or alters deployment. Do not build or replace a container if it fails. Wider internet discovery, same-port frontend exposure, artwork/publishing, semantic deduplication and model replacement are deferred until the core acceptance gates pass.

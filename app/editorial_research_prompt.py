@@ -43,7 +43,11 @@ def request_research(writer, prompt, sources):
     rule = ("For this structured request, return source entries containing only id. "
             "The application restores their metadata from the supplied sources. "
             "Use those IDs for claim evidence.\n")
-    raw = structured(rule + prompt, RESEARCH_RESPONSE_SCHEMA)
+    # Change only the instruction prefix; never rewrite quoted source evidence.
+    instructions, separator, evidence = prompt.partition("INPUT JSON:\n")
+    instructions = instructions.replace(
+        "Copy source metadata exactly, including published_on if present. Omit excerpts from output sources. ", "")
+    raw = structured(instructions + "\n" + rule + separator + evidence, RESEARCH_RESPONSE_SCHEMA)
     return parse_research_response(raw, sources, hydrate=True)
 
 
