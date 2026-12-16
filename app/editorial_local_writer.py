@@ -13,6 +13,30 @@ from app.editorial_research_prompt import research_prompt, request_research
 
 MAX_RESPONSE = 2_000_000
 
+SCRIPT_RESPONSE_SCHEMA = {
+    "type": "object",
+    "required": ["transcript", "cold_open", "description", "image_prompt"],
+    "properties": {key: {"type": "string"} for key in
+                   ("transcript", "cold_open", "description", "image_prompt")},
+}
+
+FINDINGS_RESPONSE_SCHEMA = {
+    "type": "object",
+    "required": ["findings"],
+    "properties": {"findings": {"type": "array", "items": {
+        "type": "object",
+        "required": ["quote", "reason", "severity"],
+        "properties": {"quote": {"type": "string"}, "reason": {"type": "string"},
+                       "severity": {"type": "string", "enum": ["blocking", "advisory"]}},
+    }}},
+}
+
+
+def request_structured(writer, prompt, schema):
+    structured = getattr(writer, "structured", None)
+    return structured(prompt, schema) if callable(structured) else writer(prompt)
+
+
 
 def request_payload(model, context, prompt, schema=None):
     return {
@@ -96,7 +120,7 @@ def generate_script(store, episode_id, version, writer, model, minutes=25):
         "Do not claim the script is independently fact-checked.\nINPUT JSON:\n"
         + json.dumps({"title": episode["title"], "research": research, "policy": policy}, ensure_ascii=False)
     )
-    raw = writer(prompt)
+    raw = request_structured(writer, prompt, SCRIPT_RESPONSE_SCHEMA)
     if len(raw) > MAX_RESPONSE:
         raise ValueError("Script response too large")
     document = json.loads(raw)

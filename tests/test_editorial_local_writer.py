@@ -46,3 +46,30 @@ def test_concurrent_edit_rejects_result(tmp_path):
     with pytest.raises(Conflict):
         generate_research(store, key, 0, sources, writer, "local")
     assert store.get(key)[2]["research"] == {"manual":"edit"}
+
+
+def test_structured_script_and_review(tmp_path):
+    from app.editorial_local_writer import SCRIPT_RESPONSE_SCHEMA, FINDINGS_RESPONSE_SCHEMA
+    from app.editorial_verification import review_script, correct_script
+    store = EditorialStore(tmp_path / "editorial.sqlite3")
+    store.initialize()
+    key = store.create("Test")[0]["id"]
+    dossier = {"angle":"Test","sources":[{"id":"s","title":"Report","url":"https://example.org/report","retrieved_on":"2026-12-15"}],
+               "claims":[{"id":"c","statement":"Report","status":"unverified"}]}
+    _, state, _ = store.revise(key, Stage.RESEARCH, dossier, 0)
+    store.approve(key, Stage.RESEARCH, state.current(Stage.RESEARCH), "operator", 1)
+    script = {"transcript":"A report exists.", "cold_open":"Welcome.", "description":"Report.", "image_prompt":"Blueprint"}
+    class Writer:
+        def structured(self, prompt, schema):
+            if schema == SCRIPT_RESPONSE_SCHEMA:
+                return json.dumps(script)
+            assert schema == FINDINGS_RESPONSE_SCHEMA
+            return json.dumps({"findings":[{"quote":"A report exists.","reason":"Check source","severity":"advisory"}]})
+    writer = Writer()
+    _, state, payloads = generate_script(store, key, 2, writer, "local")
+    assert not state.approved(Stage.SCRIPT)
+    assert review_script(dossier, payloads["script"], writer)[0]["severity"] == "advisory"
+    assert correct_script(dossier, payloads["script"], [], writer)["transcript"] == script["transcript"]
+    script["transcript"] = ""
+    with pytest.raises(ValueError, match="Correction"):
+        correct_script(dossier, payloads["script"], [], writer)

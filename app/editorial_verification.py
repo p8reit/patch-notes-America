@@ -1,7 +1,8 @@
 """Model-assisted consistency review, not independent factual verification."""
 import json
 from app.editorial_workflow import Stage, fingerprint
-from app.editorial_local_writer import load_policy, MAX_RESPONSE
+from app.editorial_local_writer import (load_policy, MAX_RESPONSE, request_structured,
+                                        SCRIPT_RESPONSE_SCHEMA, FINDINGS_RESPONSE_SCHEMA)
 from app.editorial_store import Conflict
 
 MAX_CORRECTIONS = 2
@@ -18,7 +19,7 @@ def review_script(research, script, writer):
         "This is a consistency review, not independent fact checking.\nINPUT JSON:\n"
         + json.dumps({"research":research,"script":script,"policy":load_policy()},ensure_ascii=False)
     )
-    raw = writer(prompt)
+    raw = request_structured(writer, prompt, FINDINGS_RESPONSE_SCHEMA)
     if len(raw)>MAX_RESPONSE:
         raise ValueError("Verification response too large")
     result = json.loads(raw)
@@ -42,7 +43,7 @@ def correct_script(research,script,findings,writer):
         "Do not add unsupported claims.\nINPUT JSON:\n"
         + json.dumps({"research":research,"script":script,"findings":findings,"policy":load_policy()},ensure_ascii=False)
     )
-    raw = writer(prompt)
+    raw = request_structured(writer, prompt, SCRIPT_RESPONSE_SCHEMA)
     if len(raw)>MAX_RESPONSE:
         raise ValueError("Correction response too large")
     result = json.loads(raw)
