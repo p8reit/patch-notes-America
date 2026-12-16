@@ -16,6 +16,7 @@ from app.editorial_workspace import Workspace, handler_for
 from app.editorial_render import RenderWorker
 from app.editorial_qa_worker import QAWorker
 from app.editorial_release import ReleaseManager
+from app.editorial_reconcile import find_matches
 
 
 class EditorialServer(ThreadingHTTPServer):
@@ -44,6 +45,7 @@ async def editorial_runtime(root, port, model, url):
     def canonicalize(script):
         text=main.remove_accidental_transcript_repetition(script["transcript"])
         return main.clean_script(text),main.clean_script(main.remove_intro_episode_overlap(script["cold_open"],text))
+    workspace.render.reconcile = lambda request,created: find_matches(main.OUTPUT_DIR,request,created,canonicalize)
     workspace.qa = QAWorker(root / "qa.sqlite3",workspace,main.OUTPUT_DIR,canonicalize)
     workspace.release = ReleaseManager(workspace,main.OUTPUT_DIR)
     workers = (workspace.discovery, workspace.selection, workspace.evidence,

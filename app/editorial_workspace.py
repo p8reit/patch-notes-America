@@ -67,7 +67,7 @@ class Workspace:
     def page(self, episode_id="", message="", submitted=None):
         h = ['<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">',
              '<title>Patch Notes Editorial Lab</title><style>body{font:16px system-ui;background:#101827;color:#e5e7eb;margin:2rem auto;max-width:1100px;padding:0 1rem}section{background:#1c2839;padding:1rem;margin:1rem 0;border-radius:8px}input,textarea,button,select{font:inherit;padding:.5rem;margin:.3rem 0;max-width:100%;box-sizing:border-box}textarea{width:100%;background:#0f172a;color:#eee}a{color:#93c5fd}pre{white-space:pre-wrap;overflow-wrap:anywhere}button{cursor:pointer}label{display:block}form{margin:.5rem 0}small{color:#b9c5d6}</style>',
-             '<h1>Patch Notes America — Editorial Lab</h1><p>Local research and script review. Production and release are not connected.</p>']
+             '<h1>Patch Notes America — Editorial Lab</h1><p>Research, editorial review and optional integrated audio production.</p>']
         if message:
             h.append(f'<p role="status">{esc(message)}</p>')
         h.append('<section><h2>Scheduled writing</h2><p>Times are Eastern. Refresh to see progress.</p>')
@@ -154,6 +154,8 @@ class Workspace:
                 h.append(form(self.token,"render_policy",f'<label><input type="checkbox" name="enabled" value="yes"{checked}> Automatically render verified, approved scripts</label><button>Save production policy</button>'))
                 for job in self.render.records(episode_id):
                     h.append(f'<p>Script revision {job["revision"]} · {esc(job["status"])} · {esc(job["job_id"] or "")} · {esc(job["detail"])}</p>')
+                    if job["status"]=="uncertain":
+                        h.append(form(self.token,"reconcile_render",hidden("id",episode_id)+hidden("revision",job["revision"])+'<label><input type="checkbox" name="confirm" value="yes" required> Inspect and adopt a unique matching render; do not resubmit.</label><button>Reconcile submission</button>'))
                     if job["status"]=="blocked":
                         h.append(form(self.token,"retry_render",hidden("id",episode_id)+hidden("revision",job["revision"])+'<button>Retry preflight</button>'))
             if self.qa is not None:
@@ -264,6 +266,11 @@ class Workspace:
                 raise ValueError("Integrated production mode required")
             self.render.configure(fields.get("enabled")=="yes")
             return "", "Production policy saved."
+        if action == "reconcile_render":
+            if self.render is None or fields.get("confirm")!="yes":
+                raise ValueError("Integrated mode and explicit reconciliation confirmation required")
+            self.render.reconcile_uncertain(fields["id"],int(fields["revision"]))
+            return fields["id"],"Existing production job linked."
         if action == "retry_render":
             if self.render is None:
                 raise ValueError("Integrated production mode required")
@@ -416,7 +423,7 @@ def handler_for(workspace, port):
                 self.send_error(403)
                 return
             except (ValueError, KeyError, TypeError) as exc:
-                episode = fields.get("id", "") if fields.get("action") in ("revise", "approve", "generate", "schedule", "feedback", "retry_verification", "prepare_release", "approve_release") else ""
+                episode = fields.get("id", "") if fields.get("action") in ("revise", "approve", "generate", "schedule", "feedback", "retry_verification", "prepare_release", "approve_release", "reconcile_render") else ""
                 try:
                     self.send_page(workspace.page(episode, str(exc), fields), 400)
                 except KeyError:

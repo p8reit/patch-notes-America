@@ -549,3 +549,7 @@ Integrated mode inspects completed linked renders read-only, checks revision and
 ### Unpublished release review
 
 Integrated lab prepares a revision-bound release manifest from completed QA and approved editorial documents; final confirmation and warning acknowledgement revalidate artifact hashes. No publishing or artwork packaging. See [release review](editorial-release.md).
+
+### Stabilization and render reconciliation
+
+New render intents retain the exact submission request and admission time in a separate additive table. Explicit reconciliation can adopt a uniquely matching durable render; ambiguous outcomes remain held. See [acceptance checklist](editorial-acceptance.md).

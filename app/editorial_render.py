@@ -4,6 +4,7 @@ Ambiguous submissions are never automatically retried. The renderer owns
 its manifests, audio, queue, and recovery; the editorial ledger owns linkage.
 """
 import asyncio
+from datetime import datetime, timezone
 from contextlib import closing
 import json
 import logging
@@ -41,17 +42,23 @@ def prepare_submission(episode, state, payloads, hosts, reference_exists):
 
 
 class RenderWorker:
-    def __init__(self, path, workspace, submit, status, hosts, reference_exists, loop):
+    def __init__(self, path, workspace, submit, status, hosts, reference_exists, loop, reconcile=None):
         self.path, self.workspace = path, workspace
         self.submit, self.status, self.hosts = submit, status, hosts
         self.reference_exists, self.loop = reference_exists, loop
         self.stop = Event()
+        self.reconcile = reconcile
         with closing(self.connect()) as conn, conn:
             conn.execute("CREATE TABLE IF NOT EXISTS render_policy (id INTEGER PRIMARY KEY CHECK(id=1), enabled INTEGER NOT NULL)")
             conn.execute("INSERT OR IGNORE INTO render_policy VALUES (1,0)")
             conn.execute("""CREATE TABLE IF NOT EXISTS render_link (
                 episode TEXT NOT NULL, revision INTEGER NOT NULL, digest TEXT NOT NULL,
                 status TEXT NOT NULL, job_id TEXT UNIQUE, detail TEXT NOT NULL,
+                PRIMARY KEY(episode,revision))""")
+
+            conn.execute("""CREATE TABLE IF NOT EXISTS render_intent (
+                episode TEXT NOT NULL, revision INTEGER NOT NULL,
+                request TEXT NOT NULL, created TEXT NOT NULL,
                 PRIMARY KEY(episode,revision))""")
 
     def connect(self):
@@ -105,6 +112,10 @@ class RenderWorker:
                     if not conn.execute("INSERT OR IGNORE INTO render_link VALUES (?,?,?,?,NULL,?)",
                                         (key,revision.number,revision.digest,status,detail)).rowcount:
                         continue
+                    if status=="submitting":
+                        conn.execute("INSERT INTO render_intent VALUES (?,?,?,?)",
+                                     (key,revision.number,json.dumps(request,ensure_ascii=False),
+                                      datetime.now(timezone.utc).isoformat()))
                 break
             else:
                 return False
@@ -122,6 +133,32 @@ class RenderWorker:
             self._update(key,revision.number,"uncertain",
                          "Inspect existing render jobs before any retry: "+type(exc).__name__)
         return True
+
+    def reconcile_uncertain(self,episode,revision):
+        """Only an explicit operator action can adopt a uniquely matching job."""
+        if self.reconcile is None:
+            raise ValueError("Reconciliation unavailable")
+        with closing(self.connect()) as conn:
+            link=conn.execute("SELECT * FROM render_link WHERE episode=? AND revision=?",
+                              (episode,revision)).fetchone()
+            intent=conn.execute("SELECT * FROM render_intent WHERE episode=? AND revision=?",
+                                (episode,revision)).fetchone()
+        if link is None or link["status"]!="uncertain" or intent is None:
+            raise ValueError("Uncertain submission with retained intent required")
+        candidates=self.reconcile(json.loads(intent["request"]),intent["created"])
+        if len(candidates)!=1:
+            raise ValueError(f"Found {len(candidates)} matching jobs; no automatic adoption or retry")
+        job=candidates[0]
+        if not re.fullmatch(r"[A-Za-z0-9_-]+",job):
+            raise ValueError("Invalid production job ID")
+        with closing(self.connect()) as conn,conn:
+            conn.execute("BEGIN IMMEDIATE")
+            if conn.execute("SELECT 1 FROM render_link WHERE job_id=?",(job,)).fetchone():
+                raise ValueError("Production job already linked")
+            if not conn.execute("UPDATE render_link SET job_id=?,status='submitted',detail='Operator requested reconciliation' WHERE episode=? AND revision=? AND status='uncertain'",
+                                (job,episode,revision)).rowcount:
+                raise ValueError("Submission changed during reconciliation")
+        return job
 
     def retry_blocked(self,episode,revision):
         with closing(self.connect()) as conn,conn:
