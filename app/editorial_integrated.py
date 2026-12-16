@@ -14,6 +14,7 @@ from app import gpu
 from app.editorial_shared_gpu import SharedGPUWriter
 from app.editorial_workspace import Workspace, handler_for
 from app.editorial_render import RenderWorker
+from app.editorial_qa_worker import QAWorker
 
 
 class EditorialServer(ThreadingHTTPServer):
@@ -39,8 +40,12 @@ async def editorial_runtime(root, port, model, url):
                                     main.create_generation_job, main.generation_job_status,
                                     main.load_host_profiles, lambda host: main.reference_path(host).is_file(),
                                     asyncio.get_running_loop())
+    def canonicalize(script):
+        text=main.remove_accidental_transcript_repetition(script["transcript"])
+        return main.clean_script(text),main.clean_script(main.remove_intro_episode_overlap(script["cold_open"],text))
+    workspace.qa = QAWorker(root / "qa.sqlite3",workspace,main.OUTPUT_DIR,canonicalize)
     workers = (workspace.discovery, workspace.selection, workspace.evidence,
-               workspace.research, workspace.queue, workspace.feedback, workspace.verification, workspace.render)
+               workspace.research, workspace.queue, workspace.feedback, workspace.verification, workspace.render, workspace.qa)
     threads = []
     with EditorialServer(("127.0.0.1", port), handler_for(workspace, port)) as server:
         listener = Thread(target=server.serve_forever, daemon=True, name="editorial-http")

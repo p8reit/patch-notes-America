@@ -541,3 +541,7 @@ The alternate app factory integrates editorial inference into the existing proce
 ### Approved-script production handoff
 
 Opt-in integrated render worker calls the existing durable audio submission function, recording exact editorial revision linkage and refusing ambiguous retries. See [render handoff](editorial-render.md).
+
+### Editorial audio QA
+
+Integrated mode inspects completed linked renders read-only, checks revision and normalized text consistency, chunk integrity and decoded MP3 duration/levels, and stores artifact fingerprints in qa.sqlite3. See [audio QA](editorial-audio-qa.md).

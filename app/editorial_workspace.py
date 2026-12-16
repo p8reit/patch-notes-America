@@ -60,6 +60,7 @@ class Workspace:
         self.feedback = FeedbackQueue(root / 'feedback.sqlite3', self.store, writer)
         self.mutation_lock = RLock()
         self.render = None
+        self.qa = None
         self.verification.skip_episode = self.feedback.pending
 
     def page(self, episode_id="", message="", submitted=None):
@@ -154,6 +155,14 @@ class Workspace:
                     h.append(f'<p>Script revision {job["revision"]} · {esc(job["status"])} · {esc(job["job_id"] or "")} · {esc(job["detail"])}</p>')
                     if job["status"]=="blocked":
                         h.append(form(self.token,"retry_render",hidden("id",episode_id)+hidden("revision",job["revision"])+'<button>Retry preflight</button>'))
+            if self.qa is not None:
+                h.append('<h3>Audio quality assurance</h3>')
+                for item in self.qa.records(episode_id):
+                    h.append(f'<p>Revision {item["revision"]} · {esc(item["status"])} · {esc(item["detail"])}</p>')
+                    if item["report"]:
+                        h.append(f'<details><summary>Audio QA report</summary><pre>{esc(pretty(json.loads(item["report"])))}</pre></details>')
+                    if item["status"] in ("failed","interrupted"):
+                        h.append(form(self.token,"retry_qa",hidden("id",episode_id)+hidden("revision",item["revision"])+hidden("job",item["job_id"])+'<button>Retry audio QA</button>'))
             for job in self.feedback.records(episode_id):
                 h.append(f'<p>Editorial feedback · {esc(job["stage"])} · {esc(job["status"])} · {esc(job["detail"])}</p><pre>{esc(job["feedback"])}</pre>')
                 if job["status"]=="queued":
@@ -215,6 +224,11 @@ class Workspace:
         if not secrets.compare_digest(fields.get("token", ""), self.token):
             raise PermissionError("Invalid request token")
         action = fields["action"]
+        if action == "retry_qa":
+            if self.qa is None:
+                raise ValueError("Integrated production mode required")
+            self.qa.retry(fields["id"],int(fields["revision"]),fields["job"])
+            return fields["id"],"Audio QA retry requested."
         if action == "render_policy":
             if self.render is None:
                 raise ValueError("Integrated production mode required")
