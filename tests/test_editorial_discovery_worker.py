@@ -44,3 +44,24 @@ def test_invalid_feed(tmp_path):
     worker = DiscoveryWorker(tmp_path / "discovery.sqlite3",inbox)
     with pytest.raises(ValueError):
         worker.configure(True,"02:00",[{"name":"Bad","category":"tech","url":"http://localhost/rss"}])
+
+
+def test_manual_discovery_preserves_daily_schedule(tmp_path):
+    inbox = CandidateInbox(tmp_path / "candidates.sqlite3")
+    inbox.initialize()
+    worker = DiscoveryWorker(tmp_path / "discovery.sqlite3", inbox, lambda _: RSS)
+    with pytest.raises(ValueError, match="Configure"):
+        worker.request_now()
+    worker.configure(False, "02:00", FEEDS)
+    key = worker.request_now()
+    with pytest.raises(ValueError, match="already"):
+        worker.request_now()
+    reopened = DiscoveryWorker(worker.path, inbox, lambda _: RSS)
+    now = scheduled_time("2026-12-15T03:00")
+    assert reopened.tick(now)
+    assert any(r["day"] == key and r["status"] == "completed" for r in reopened.history())
+    assert not reopened.tick(now)
+    reopened.configure(True, "02:00", FEEDS)
+    assert reopened.tick(now)
+    assert not reopened.tick(now)
+    assert len(inbox.list()) == 1

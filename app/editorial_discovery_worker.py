@@ -7,6 +7,7 @@ from pathlib import Path
 import sqlite3
 from threading import Event, Thread
 from urllib.parse import urlsplit
+from uuid import uuid4
 
 from app.editorial_discovery import discover
 from app.editorial_feed_fetch import fetch_feed
@@ -68,19 +69,23 @@ class DiscoveryWorker:
         with closing(self.connect()) as conn:
             return [dict(row) for row in conn.execute("SELECT * FROM discovery_run ORDER BY day DESC LIMIT 30")]
 
+    def request_now(self):
+        """Queue a separate manual run without consuming the daily schedule."""
+        with closing(self.connect()) as conn, conn:
+            conn.execute("BEGIN IMMEDIATE")
+            policy = dict(conn.execute("SELECT * FROM discovery_policy WHERE id=1").fetchone())
+            validate_feeds(json.loads(policy["feeds"]))
+            if conn.execute("SELECT 1 FROM discovery_run WHERE status IN ('queued','running')").fetchone():
+                raise ValueError("Discovery is already queued or running")
+            key = datetime.now(EASTERN).isoformat(timespec="seconds") + " manual " + uuid4().hex[:8]
+            conn.execute("INSERT INTO discovery_run VALUES (?,'queued',0,'')", (key,))
+        return key
+
     def tick(self, now=None):
         instant = scheduled_time("") if now is None else now
         local = datetime.fromtimestamp(instant, EASTERN)
         day = local.date().isoformat()
         policy = self.policy()
-        if not policy["enabled"]:
-            return False
-        try:
-            due = scheduled_time(f"{day}T{policy['clock']}")
-        except ValueError:
-            return False
-        if instant < due:
-            return False
         with closing(self.connect()) as conn, conn:
             conn.execute("BEGIN IMMEDIATE")
             if dict(conn.execute("SELECT * FROM discovery_policy WHERE id=1").fetchone()) != {
@@ -88,8 +93,21 @@ class DiscoveryWorker:
                 return False
             if conn.execute("SELECT 1 FROM discovery_run WHERE status='running'").fetchone():
                 return False
-            if not conn.execute("INSERT OR IGNORE INTO discovery_run VALUES (?,'running',0,'')",(day,)).rowcount:
-                return False
+            manual = conn.execute("SELECT day FROM discovery_run WHERE status='queued' ORDER BY day LIMIT 1").fetchone()
+            if manual:
+                day = manual["day"]
+                conn.execute("UPDATE discovery_run SET status='running' WHERE day=?", (day,))
+            else:
+                if not policy["enabled"]:
+                    return False
+                try:
+                    due = scheduled_time(f"{day}T{policy['clock']}")
+                except ValueError:
+                    return False
+                if instant < due:
+                    return False
+                if not conn.execute("INSERT OR IGNORE INTO discovery_run VALUES (?,'running',0,'')",(day,)).rowcount:
+                    return False
         count, status, detail = 0, "completed", ""
         try:
             result = discover(policy["feeds"], self.fetch, now=local)

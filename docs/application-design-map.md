@@ -512,7 +512,7 @@ The writing queue also stores an opt-in recurring weekday/start-time policy. A r
 
 ### Scheduled discovery
 
-The local lab runs an optional daily feed discovery worker, persisting policy and run history in discovery.sqlite3 and importing candidates directly into the inbox. Discovery requires no AI or GPU. See [scheduled discovery](editorial-discovery-worker.md).
+The local lab runs an optional daily feed discovery worker, persisting policy and run history in discovery.sqlite3 and importing candidates directly into the inbox. Discovery requires no AI or GPU. A manual Run discovery now action queues a separate run using saved feeds without consuming the daily schedule. See [scheduled discovery](editorial-discovery-worker.md).
 
 ### Article evidence collection
 

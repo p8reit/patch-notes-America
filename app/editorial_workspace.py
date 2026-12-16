@@ -96,6 +96,9 @@ class Workspace:
         body = f'<label><input type="checkbox" name="enabled" value="yes"{checked}> Daily automatic discovery</label><label>Start time (Eastern)<input type="time" name="clock" required value="{esc(policy["clock"])}"></label>'
         body += f'<label>Feeds (JSON configuration, name/category/url)<textarea name="feeds" rows="6">{esc(pretty(policy["feeds"]))}</textarea></label><button>Save discovery policy</button>'
         h.append(form(self.token, "discovery_policy", body))
+        if policy["feeds"]:
+            h.append(form(self.token, "discovery_now", '<button>Run discovery now</button>'))
+            h.append('<p>Uses saved feeds even when the daily schedule is disabled. Refresh for run progress. Downstream automation follows its own policies.</p>')
         for run in self.discovery.history():
             h.append(f'<p>{esc(run["day"])} · {esc(run["status"])} · {run["count"]} candidates · {esc(run["detail"])}</p>')
         checked = " checked" if self.evidence.enabled() else ""
@@ -297,6 +300,9 @@ class Workspace:
         if action == "retry_evidence":
             self.evidence.retry(fields["id"])
             return "", "Evidence queued for retry."
+        if action == "discovery_now":
+            self.discovery.request_now()
+            return "", "Discovery queued."
         if action == "discovery_policy":
             self.discovery.configure(fields.get("enabled") == "yes", fields["clock"], json.loads(fields["feeds"]))
             return "", "Discovery policy saved."

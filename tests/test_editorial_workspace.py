@@ -37,3 +37,14 @@ def test_browser_preserves_invalid_draft(tmp_path):
     key, _ = ws.apply({"token":ws.token,"action":"create","title":"Test"})
     page = ws.page(key, "Invalid JSON", {"action":"revise","stage":"research","document":"broken draft"})
     assert "broken draft" in page
+
+
+def test_run_discovery_now(tmp_path):
+    ws = Workspace(tmp_path)
+    ws.discovery.configure(False, "02:00", [{"name":"Test","category":"tech","url":"https://example.org/rss"}])
+    assert "Run discovery now" in ws.page()
+    ws.apply({"token":ws.token,"action":"discovery_now"})
+    assert ws.discovery.history()[0]["status"] == "queued"
+    assert not ws.discovery.policy()["enabled"]
+    with pytest.raises(PermissionError):
+        ws.apply({"action":"discovery_now"})
