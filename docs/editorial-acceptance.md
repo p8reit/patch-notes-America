@@ -44,3 +44,20 @@ origin. Never automatically retry an uncertain submission.
 Only after the above pass, generate a 20–30 minute Hotfix and review voice,
 pronunciation, factual quality, cold open and release audio. Cover art and
 publication integration are separate acceptance gates.
+
+
+## Gate B0 — one-shot editorial preview
+
+Before live audio tests, save feeds with recurring policies disabled. Run a
+five-minute test with no topic filter. Refresh the editorial overview and inspect
+feed health, selection counts, research excerpts, script and final consistency
+findings. Require two accessible distinct hostnames; do not treat this as proof
+of independent corroboration. If no matching story exists, inspect diagnostics
+and adjust feeds rather than lowering evidence requirements.
+
+Confirm that the test creates no production episode, approval or render job.
+Explicitly hand off its research, approve the exact dossier, then adopt the
+matching test script if eligible. Run normal production verification before
+script approval. Repeating handoff must not overwrite existing edits. Check that
+changed research blocks adoption. Repeat with a 25-minute target only after
+the short preview passes. Compare actual word count against the 140 WPM target.

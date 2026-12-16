@@ -82,16 +82,32 @@ class Workspace:
 
     def page(self, episode_id="", message="", submitted=None):
         h = ['<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">',
-             '<title>Patch Notes Editorial Lab</title><style>body{font:16px system-ui;background:#101827;color:#e5e7eb;margin:2rem auto;max-width:1100px;padding:0 1rem}section{background:#1c2839;padding:1rem;margin:1rem 0;border-radius:8px}input,textarea,button,select{font:inherit;padding:.5rem;margin:.3rem 0;max-width:100%;box-sizing:border-box}textarea{width:100%;background:#0f172a;color:#eee}a{color:#93c5fd}pre{white-space:pre-wrap;overflow-wrap:anywhere}button{cursor:pointer}label{display:block}form{margin:.5rem 0}small{color:#b9c5d6}</style>',
+             '<title>Patch Notes Editorial Lab</title><style>body{font:16px system-ui;background:#101827;color:#e5e7eb;margin:2rem auto;max-width:1100px;padding:0 1rem}section{background:#1c2839;padding:1rem;margin:1rem 0;border-radius:8px}input,textarea,button,select{font:inherit;padding:.5rem;margin:.3rem 0;max-width:100%;box-sizing:border-box}textarea{width:100%;background:#0f172a;color:#eee}a{color:#93c5fd}pre{white-space:pre-wrap;overflow-wrap:anywhere}button{cursor:pointer}nav{display:flex;flex-wrap:wrap;gap:1rem;padding:.8rem 0}section{scroll-margin-top:1rem}.progress{display:flex;flex-wrap:wrap;gap:.5rem;list-style:none;padding:0}.progress li{padding:.4rem .7rem;border:1px solid #65758b;border-radius:6px}.progress li[aria-current]{border-color:#93c5fd;background:#304765}.metric{display:inline-block;min-width:10rem;padding:.5rem}label{display:block}form{margin:.5rem 0}small{color:#b9c5d6}</style>',
              '<h1>Patch Notes America — Editorial Lab</h1><p>Research, editorial review and optional integrated audio production.</p>']
+        h.append('<nav aria-label="Editorial navigation"><a href="#overview">Overview</a><a href="#test-episodes">Test episodes</a><a href="#schedule">Writing schedule</a><a href="#story-inbox">Research and feeds</a><a href="#episodes">Episodes</a></nav>')
+        jobs = self.test_episode.records()
+        active = [j for j in jobs if j["status"] in ("queued","discovering","collecting","researching","writing")]
+        completed = sum(j["status"] == "completed" for j in jobs)
+        h.append('<section id="overview"><h2>Editorial overview</h2><p>Last 20 test episodes · Refresh for current status.</p>')
+        h.append(f'<p><span class="metric">Active tests: {len(active)}</span><span class="metric">Completed tests: {completed}</span><span class="metric">Configured feeds: {len(self.discovery.policy()["feeds"])}</span></p>')
+        stages = (("queued","Queued"),("discovering","Discovery"),("collecting","Evidence"),("researching","Research"),("writing","Writing and review"),("completed","Complete"))
+        for job in active:
+            h.append(f'<p role="status">{esc(job["title"] or job["direction"] or "Automatic topic")} · {esc(job["status"])}</p><ol class="progress" aria-label="Test episode stages">')
+            current = [key for key, _ in stages].index(job["status"])
+            for index, (key, label) in enumerate(stages):
+                marker = ' aria-current="step"' if index == current else ""
+                prefix = "Done: " if index < current else "Current: " if index == current else "Pending: "
+                h.append(f'<li{marker}>{prefix}{label}</li>')
+            h.append('</ol>')
+        h.append('</section>')
         if message:
             h.append(f'<p role="status">{esc(message)}</p>')
-        h.append('<section><h2>Generate Test Episode</h2><p>One-off preview from saved feeds. No recurring policy changes, production revisions or approvals. Refresh to see progress.</p>')
+        h.append('<section id="test-episodes"><h2>Generate Test Episode</h2><p>One-off preview from saved feeds. No recurring policy changes, production revisions or approvals. Refresh to see progress.</p>')
         if self.writer is not None and self.discovery.policy()["feeds"]:
             h.append(form(self.token, "test_episode", '<label>Optional topic keywords<input name="direction" maxlength="300" placeholder="energy storage"></label><label>Target minutes<input type="number" name="minutes" min="2" max="30" value="5" required></label><button>Generate Test Episode</button>'))
         else:
             h.append('<p>Configure saved feeds and a local model first.</p>')
-        for job in self.test_episode.records():
+        for job in jobs:
             h.append(f'<details><summary>{esc(job["title"] or job["direction"] or "Automatic topic")} · {esc(job["status"])}</summary><p>{esc(job["detail"])}</p>')
             if job["status"] == "completed":
                 h.append(form(self.token, "handoff_test", hidden("job", job["id"]) +
@@ -109,7 +125,7 @@ class Workspace:
                     h.append(f'<pre>{esc(pretty(other))}</pre>')
             h.append('</details>')
         h.append('</section>')
-        h.append('<section><h2>Scheduled writing</h2><p>Times are Eastern. Refresh to see progress.</p>')
+        h.append('<section id="schedule"><h2>Scheduled writing</h2><p>Times are Eastern. Refresh to see progress.</p>')
         checked = " checked" if self.verification.enabled() else ""
         h.append(form(self.token,"verification_policy",f'<label><input type="checkbox" name="enabled" value="yes"{checked}> Automatically review and correct scripts against approved research</label><button>Save verification policy</button>'))
         policy = self.queue.policy()
@@ -129,7 +145,7 @@ class Workspace:
             h.append(f'<p><a href="{esc(link)}">Episode</a> · {esc(due)} · {esc(job["status"])} · {esc(job["detail"])}</p>')
             if job["status"] == "queued":
                 h.append(form(self.token, "cancel_job", hidden("job", job["id"]) + '<button>Cancel scheduled job</button>'))
-        h.append('</section><section><h2>Story inbox</h2>')
+        h.append('</section><section id="story-inbox"><h2>Story inbox</h2>')
         policy = self.discovery.policy()
         checked = " checked" if policy["enabled"] else ""
         body = f'<label><input type="checkbox" name="enabled" value="yes"{checked}> Daily automatic discovery</label><label>Start time (Eastern)<input type="time" name="clock" required value="{esc(policy["clock"])}"></label>'
@@ -192,7 +208,7 @@ class Workspace:
             h.append('</article>')
         import_value = (submitted or {}).get("document", "") if (submitted or {}).get("action") == "ingest" else ""
         h.append(form(self.token, "ingest", f'<label>Discovery JSON<textarea name="document" rows="4" required>{esc(import_value)}</textarea></label><button>Import candidates</button>'))
-        h.append('</section><section><h2>Episodes</h2>')
+        h.append('</section><section id="episodes"><h2>Episodes</h2>')
         h.append(form(self.token, "create", '<label>Episode title<input name="title" required maxlength="500"></label><button>Create episode</button>'))
         for episode, state, _ in self.store.list():
             link = "/?" + urlencode({"episode": episode["id"]})

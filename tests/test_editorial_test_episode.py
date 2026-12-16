@@ -172,3 +172,18 @@ def test_topic_failure_retains_diagnostics(tmp_path):
     assert selection["multi_host_groups"] == 1
     assert selection["topic_matches"] == 0
     assert "Eligible" in ws.page()
+
+
+def test_overview_shows_active_test_stage(tmp_path):
+    ws = prepared(tmp_path)
+    ws.test_episode.enqueue("energy",5)
+    page = ws.page()
+    assert 'id="overview"' in page
+    assert 'href="#test-episodes"' in page
+    assert "Active tests: 1" in page
+    assert 'aria-current="step">Current: Queued' in page
+    assert "Configured feeds: 2" in page
+    assert ws.test_episode.tick()
+    page = ws.page()
+    assert "Active tests: 0" in page
+    assert "Completed tests: 1" in page
