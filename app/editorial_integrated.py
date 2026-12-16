@@ -49,7 +49,7 @@ async def editorial_runtime(root, port, model, url):
     workspace.qa = QAWorker(root / "qa.sqlite3",workspace,main.OUTPUT_DIR,canonicalize)
     workspace.release = ReleaseManager(workspace,main.OUTPUT_DIR)
     workers = (workspace.discovery, workspace.selection, workspace.evidence,
-               workspace.research, workspace.queue, workspace.feedback, workspace.verification, workspace.render, workspace.qa)
+               workspace.research, workspace.queue, workspace.feedback, workspace.preview, workspace.verification, workspace.render, workspace.qa)
     threads = []
     with EditorialServer(("127.0.0.1", port), handler_for(workspace, port)) as server:
         listener = Thread(target=server.serve_forever, daemon=True, name="editorial-http")

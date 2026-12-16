@@ -107,18 +107,30 @@ def generate_script(store, episode_id, version, writer, model, minutes=25):
         raise Conflict("Episode changed; reload before generating")
     if not state.approved(Stage.RESEARCH):
         raise ValueError("Approve research before generating a script")
+    draft = draft_script(episode["title"], payloads["research"], writer, model, minutes,
+                         state.current(Stage.RESEARCH).digest)
+    # A concurrent research or script edit rejects the generated result.
+    return store.revise(episode_id, Stage.SCRIPT, draft, version)
+
+
+def draft_script(title, research, writer, model, minutes, research_digest, *, preview=False):
+    """Build a draft in memory; only generate_script may persist a production revision."""
+    if not 2 <= minutes <= 60:
+        raise ValueError("Target must be 2–60 minutes")
     policy = load_policy()
-    research = validate_dossier(payloads["research"])
+    research = validate_dossier(research)
+    evidence_rule = ("Use only supplied unapproved research; this is a non-production preview. "
+                     if preview else "Use only approved research. ")
     prompt = (
         "Write a solo Hotfix episode hosted by Wade Mercer: conversational, technically precise, "
-        "curious, funny without trivializing harm. Use only approved research. "
+        "curious, funny without trivializing harm. " + evidence_rule +
         "Do not turn uncertain or contradicted claims into facts. Do not speak source URLs, "
         "speaker tags, Markdown or stage directions. Return JSON with transcript, cold_open, "
         "description and image_prompt strings. Cold open is separate from transcript, at most "
         "25 seconds. Include a brief fresh humorous CTA near the beginning and a positive close. "
         f"Target {minutes} minutes, about {minutes * 140} spoken words. "
         "Do not claim the script is independently fact-checked.\nINPUT JSON:\n"
-        + json.dumps({"title": episode["title"], "research": research, "policy": policy}, ensure_ascii=False)
+        + json.dumps({"title": title, "research": research, "policy": policy}, ensure_ascii=False)
     )
     raw = request_structured(writer, prompt, SCRIPT_RESPONSE_SCHEMA)
     if len(raw) > MAX_RESPONSE:
@@ -134,9 +146,8 @@ def generate_script(store, episode_id, version, writer, model, minutes=25):
     draft.update({"host": policy["default_host"], "format": "hotfix", "target_minutes": minutes,
                   "estimated_runtime_minutes": round(words / 140, 2), "word_count": words,
                   "generation": {"model": model, "policy_version": policy["version"],
-                                 "research_digest": state.current(Stage.RESEARCH).digest}})
-    # A concurrent research or script edit rejects the generated result.
-    return store.revise(episode_id, Stage.SCRIPT, draft, version)
+                                 "research_digest": research_digest}})
+    return draft
 
 
 def generate_research(store, episode_id, version, sources, writer, model):

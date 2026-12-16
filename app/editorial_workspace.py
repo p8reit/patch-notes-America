@@ -22,6 +22,7 @@ from app.editorial_story_rank import rank_stories
 from app.editorial_research_worker import ResearchWorker
 from app.editorial_verification_worker import VerificationWorker
 from app.editorial_feedback import FeedbackQueue
+from app.editorial_preview import PreviewWorker
 from threading import RLock
 
 MAX_BODY = 2_000_000
@@ -58,6 +59,7 @@ class Workspace:
         self.research = ResearchWorker(root / 'research.sqlite3', self.inbox, self.evidence, self.store, writer)
         self.verification = VerificationWorker(root / 'verification.sqlite3', self.store, writer)
         self.feedback = FeedbackQueue(root / 'feedback.sqlite3', self.store, writer)
+        self.preview = PreviewWorker(root / 'preview.sqlite3', self.store, writer)
         self.mutation_lock = RLock()
         self.render = None
         self.qa = None
@@ -176,6 +178,15 @@ class Workspace:
                 h.append(f'<p>Editorial feedback · {esc(job["stage"])} · {esc(job["status"])} · {esc(job["detail"])}</p><pre>{esc(job["feedback"])}</pre>')
                 if job["status"]=="queued":
                     h.append(form(self.token,"cancel_feedback",hidden("job",job["id"])+'<button>Cancel feedback</button>'))
+            h.append('<h3>AI script preview (not for production)</h3><p>Preview generation does not approve research or create a production script. Refresh for progress.</p>')
+            if self.writer is not None and record["payloads"].get("research"):
+                fields = hidden("id", episode_id) + hidden("version", record["version"])
+                h.append(form(self.token, "preview_script", fields + '<label>Target minutes<input type="number" name="minutes" min="2" max="60" value="5" required></label><button>Generate script preview</button>'))
+            for job in self.preview.records(episode_id):
+                stale = job["version"] != record["version"]
+                h.append(f'<p>Preview · {esc(job["status"])}{" · older episode version" if stale else ""} · {esc(job["detail"])}</p>')
+                if job["result"]:
+                    h.append(f'<details><summary>Preview script and consistency findings (unapproved)</summary><pre>{esc(pretty(json.loads(job["result"])))}</pre></details>')
             for stage in ("research", "script"):
                 revision = next((r for r in record["revisions"] if r["stage"] == stage), None)
                 payload = record["payloads"].get(stage)
@@ -321,6 +332,9 @@ class Workspace:
         if action == "cancel_job":
             self.queue.cancel(fields["job"])
             return "", "Job cancelled."
+        if action == "preview_script":
+            self.preview.enqueue(fields["id"], int(fields["version"]), int(fields["minutes"]))
+            return fields["id"], "Preview queued; no production approval."
         if action == "create":
             episode = snapshot(self.store.create(fields["title"]))
             return episode["id"], "Episode created."
@@ -471,6 +485,7 @@ def main():
             workspace.research.start()
             workspace.verification.start()
             workspace.feedback.start()
+            workspace.preview.start()
         try:
             server.serve_forever()
         finally:
@@ -481,6 +496,7 @@ def main():
             workspace.research.stop.set()
             workspace.verification.stop.set()
             workspace.feedback.stop.set()
+            workspace.preview.stop.set()
 
 
 if __name__ == "__main__":
