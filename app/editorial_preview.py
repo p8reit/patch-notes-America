@@ -13,6 +13,24 @@ from app.editorial_verification import review_script, correct_script, MAX_CORREC
 from app.editorial_workflow import Stage, fingerprint
 
 
+def build_preview(title, research, writer, minutes, digest):
+    """Generate and review in memory without granting any approval."""
+    script = draft_script(title, research, writer, writer.model, minutes, digest, preview=True)
+    reports = []
+    for attempt in range(MAX_CORRECTIONS + 1):
+        findings = review_script(research, script, writer, preview=True)
+        reports.append({"digest": fingerprint(script), "findings": findings})
+        if not any(f["severity"] == "blocking" for f in findings) or attempt == MAX_CORRECTIONS:
+            break
+        revised = correct_script(research, script, findings, writer, preview=True)
+        if revised == script:
+            break
+        script = revised
+    return {"research_digest": digest, "script": script,
+            "review": "attention" if any(f["severity"] == "blocking" for f in reports[-1]["findings"]) else "reviewed",
+            "passes": reports}
+
+
 class PreviewWorker:
     def __init__(self, path, store, writer):
         self.path, self.store, self.writer = path, store, writer
@@ -73,24 +91,11 @@ class PreviewWorker:
             if episode["version"] != job["version"] or revision is None or revision.digest != job["research_digest"]:
                 raise Conflict("Research changed before preview")
             research = payloads["research"]
-            script = draft_script(episode["title"], research, self.writer, self.writer.model,
-                                  job["minutes"], revision.digest, preview=True)
-            reports = []
-            for attempt in range(MAX_CORRECTIONS + 1):
-                findings = review_script(research, script, self.writer, preview=True)
-                reports.append({"digest": fingerprint(script), "findings": findings})
-                if not any(f["severity"] == "blocking" for f in findings) or attempt == MAX_CORRECTIONS:
-                    break
-                revised = correct_script(research, script, findings, self.writer, preview=True)
-                if revised == script:
-                    break
-                script = revised
+            package = build_preview(episode["title"], research, self.writer, job["minutes"], revision.digest)
             current, latest, _ = self.store.get(job["episode"])
             if current["version"] != job["version"] or latest.current(Stage.RESEARCH) != revision:
                 raise Conflict("Episode changed during preview")
-            result = json.dumps({"research_digest": revision.digest, "script": script,
-                                 "review": "attention" if any(f["severity"] == "blocking" for f in reports[-1]["findings"]) else "reviewed",
-                                 "passes": reports}, ensure_ascii=False)
+            result = json.dumps(package, ensure_ascii=False)
         except Conflict as exc:
             status, detail = "stale", str(exc)
         except Exception as exc:

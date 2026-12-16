@@ -23,6 +23,7 @@ from app.editorial_research_worker import ResearchWorker
 from app.editorial_verification_worker import VerificationWorker
 from app.editorial_feedback import FeedbackQueue
 from app.editorial_preview import PreviewWorker
+from app.editorial_test_episode import TestEpisodeWorker
 from threading import RLock
 
 MAX_BODY = 2_000_000
@@ -60,6 +61,7 @@ class Workspace:
         self.verification = VerificationWorker(root / 'verification.sqlite3', self.store, writer)
         self.feedback = FeedbackQueue(root / 'feedback.sqlite3', self.store, writer)
         self.preview = PreviewWorker(root / 'preview.sqlite3', self.store, writer)
+        self.test_episode = TestEpisodeWorker(root / 'test-episode.sqlite3', self.discovery, writer)
         self.mutation_lock = RLock()
         self.render = None
         self.qa = None
@@ -72,6 +74,18 @@ class Workspace:
              '<h1>Patch Notes America — Editorial Lab</h1><p>Research, editorial review and optional integrated audio production.</p>']
         if message:
             h.append(f'<p role="status">{esc(message)}</p>')
+        h.append('<section><h2>Generate Test Episode</h2><p>One-off preview from saved feeds. No recurring policy changes, production revisions or approvals. Refresh to see progress.</p>')
+        if self.writer is not None and self.discovery.policy()["feeds"]:
+            h.append(form(self.token, "test_episode", '<label>Optional topic keywords<input name="direction" maxlength="300" placeholder="energy storage"></label><label>Target minutes<input type="number" name="minutes" min="2" max="30" value="5" required></label><button>Generate Test Episode</button>'))
+        else:
+            h.append('<p>Configure saved feeds and a local model first.</p>')
+        for job in self.test_episode.records():
+            h.append(f'<details><summary>{esc(job["title"] or job["direction"] or "Automatic topic")} · {esc(job["status"])}</summary><p>{esc(job["detail"])}</p>')
+            for field, label in (("research","Unapproved research"),("result","Preview script and consistency review"),("diagnostics","Feed and article diagnostics")):
+                if job[field]:
+                    h.append(f'<h3>{label}</h3><pre>{esc(pretty(json.loads(job[field])))}</pre>')
+            h.append('</details>')
+        h.append('</section>')
         h.append('<section><h2>Scheduled writing</h2><p>Times are Eastern. Refresh to see progress.</p>')
         checked = " checked" if self.verification.enabled() else ""
         h.append(form(self.token,"verification_policy",f'<label><input type="checkbox" name="enabled" value="yes"{checked}> Automatically review and correct scripts against approved research</label><button>Save verification policy</button>'))
@@ -332,6 +346,9 @@ class Workspace:
         if action == "cancel_job":
             self.queue.cancel(fields["job"])
             return "", "Job cancelled."
+        if action == "test_episode":
+            self.test_episode.enqueue(fields.get("direction", ""), int(fields["minutes"]))
+            return "", "Test episode queued."
         if action == "preview_script":
             self.preview.enqueue(fields["id"], int(fields["version"]), int(fields["minutes"]))
             return fields["id"], "Preview queued; no production approval."
@@ -486,6 +503,7 @@ def main():
             workspace.verification.start()
             workspace.feedback.start()
             workspace.preview.start()
+            workspace.test_episode.start()
         try:
             server.serve_forever()
         finally:
@@ -497,6 +515,7 @@ def main():
             workspace.verification.stop.set()
             workspace.feedback.stop.set()
             workspace.preview.stop.set()
+            workspace.test_episode.stop.set()
 
 
 if __name__ == "__main__":
