@@ -537,3 +537,7 @@ Persistent editor-requested revision jobs use the local writer and optimistic ve
 ### Shared production GPU integration (opt-in)
 
 The alternate app factory integrates editorial inference into the existing process-local FIFO and planner lease while preserving normal production startup and loopback lab access. See [shared GPU integration](editorial-shared-gpu.md).
+
+### Approved-script production handoff
+
+Opt-in integrated render worker calls the existing durable audio submission function, recording exact editorial revision linkage and refusing ambiguous retries. See [render handoff](editorial-render.md).

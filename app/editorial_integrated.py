@@ -13,6 +13,7 @@ from threading import Thread
 from app import gpu
 from app.editorial_shared_gpu import SharedGPUWriter
 from app.editorial_workspace import Workspace, handler_for
+from app.editorial_render import RenderWorker
 
 
 class EditorialServer(ThreadingHTTPServer):
@@ -33,8 +34,13 @@ async def editorial_runtime(root, port, model, url):
         raise ValueError("Choose an unprivileged editorial lab port")
     writer = SharedGPUWriter(model, url)
     workspace = Workspace(root, writer)
+    from app import main
+    workspace.render = RenderWorker(root / 'render.sqlite3', workspace,
+                                    main.create_generation_job, main.generation_job_status,
+                                    main.load_host_profiles, lambda host: main.reference_path(host).is_file(),
+                                    asyncio.get_running_loop())
     workers = (workspace.discovery, workspace.selection, workspace.evidence,
-               workspace.research, workspace.queue, workspace.feedback, workspace.verification)
+               workspace.research, workspace.queue, workspace.feedback, workspace.verification, workspace.render)
     threads = []
     with EditorialServer(("127.0.0.1", port), handler_for(workspace, port)) as server:
         listener = Thread(target=server.serve_forever, daemon=True, name="editorial-http")

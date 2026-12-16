@@ -59,6 +59,7 @@ class Workspace:
         self.verification = VerificationWorker(root / 'verification.sqlite3', self.store, writer)
         self.feedback = FeedbackQueue(root / 'feedback.sqlite3', self.store, writer)
         self.mutation_lock = RLock()
+        self.render = None
         self.verification.skip_episode = self.feedback.pending
 
     def page(self, episode_id="", message="", submitted=None):
@@ -145,6 +146,14 @@ class Workspace:
             record = snapshot(self.store.get(episode_id))
             h.append(f'<section><h2>{esc(record["title"])}</h2><p>Record version {record["version"]}</p>')
             approved = {a["revision"]["stage"] for a in record["approvals"]}
+            if self.render is not None:
+                h.append('<h3>Production handoff</h3>')
+                checked = " checked" if self.render.enabled() else ""
+                h.append(form(self.token,"render_policy",f'<label><input type="checkbox" name="enabled" value="yes"{checked}> Automatically render verified, approved scripts</label><button>Save production policy</button>'))
+                for job in self.render.records(episode_id):
+                    h.append(f'<p>Script revision {job["revision"]} · {esc(job["status"])} · {esc(job["job_id"] or "")} · {esc(job["detail"])}</p>')
+                    if job["status"]=="blocked":
+                        h.append(form(self.token,"retry_render",hidden("id",episode_id)+hidden("revision",job["revision"])+'<button>Retry preflight</button>'))
             for job in self.feedback.records(episode_id):
                 h.append(f'<p>Editorial feedback · {esc(job["stage"])} · {esc(job["status"])} · {esc(job["detail"])}</p><pre>{esc(job["feedback"])}</pre>')
                 if job["status"]=="queued":
@@ -206,6 +215,16 @@ class Workspace:
         if not secrets.compare_digest(fields.get("token", ""), self.token):
             raise PermissionError("Invalid request token")
         action = fields["action"]
+        if action == "render_policy":
+            if self.render is None:
+                raise ValueError("Integrated production mode required")
+            self.render.configure(fields.get("enabled")=="yes")
+            return "", "Production policy saved."
+        if action == "retry_render":
+            if self.render is None:
+                raise ValueError("Integrated production mode required")
+            self.render.retry_blocked(fields["id"],int(fields["revision"]))
+            return fields["id"], "Preflight retry requested."
         if action == "cancel_feedback":
             self.feedback.cancel(fields["job"])
             return "", "Feedback cancelled."
