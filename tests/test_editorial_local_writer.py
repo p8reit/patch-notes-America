@@ -68,7 +68,7 @@ def test_structured_script_and_review(tmp_path):
     writer = Writer()
     _, state, payloads = generate_script(store, key, 2, writer, "local")
     assert not state.approved(Stage.SCRIPT)
-    assert review_script(dossier, payloads["script"], writer)[0]["severity"] == "advisory"
+    assert review_script(dossier, payloads["script"], writer)[0]["severity"] == "blocking"
     assert correct_script(dossier, payloads["script"], [], writer)["transcript"] == script["transcript"]
     script["transcript"] = ""
     with pytest.raises(ValueError, match="Correction"):

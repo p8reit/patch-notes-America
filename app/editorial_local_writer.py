@@ -124,11 +124,18 @@ def draft_script(title, research, writer, model, minutes, research_digest, *, pr
     prompt = (
         "Write a solo Hotfix episode hosted by Wade Mercer: conversational, technically precise, "
         "curious, funny without trivializing harm. " + evidence_rule +
-        "Do not turn uncertain or contradicted claims into facts. Do not speak source URLs, "
-        "speaker tags, Markdown or stage directions. Return JSON with transcript, cold_open, "
-        "description and image_prompt strings. Cold open is separate from transcript, at most "
-        "25 seconds. Include a brief fresh humorous CTA near the beginning and a positive close. "
-        f"Target {minutes} minutes, about {minutes * 140} spoken words. "
+        "Use only facts supported by supplied claims or directly by supplied excerpts. Attribute allegations "
+        "and legal arguments explicitly; do not invent dates, platforms, quotations, consequences or motives. "
+        "Explain uncertainty instead of presenting it as fact. Maintain neutral framing, not loaded choices. "
+        "Never add website URLs, social handles, hashtags or unapproved promotional destinations. "
+        "No speaker tags, Markdown or stage directions. Return JSON with transcript, cold_open, "
+        "description and image_prompt strings. The separate cold_open is at most 58 words and must "
+        "not be repeated in the transcript. Start the transcript with new material. Include one brief, "
+        "fresh humorous like/follow/subscribe CTA near the beginning, using Patch Notes America branding. "
+        "End with a constructive, grounded takeaway, not a second CTA. Do not repeat paragraphs. "
+        f"Target {minutes} minutes, about {minutes * 140} total spoken words including cold_open, "
+        f"within {int(minutes * 140 * 0.85)}–{int(minutes * 140 * 1.15)} words. "
+        "Expand with sourced context and explanation, not unsupported details or filler. "
         "Do not claim the script is independently fact-checked.\nINPUT JSON:\n"
         + json.dumps({"title": title, "research": research, "policy": policy}, ensure_ascii=False)
     )
