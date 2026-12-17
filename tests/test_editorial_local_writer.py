@@ -49,8 +49,8 @@ def test_concurrent_edit_rejects_result(tmp_path):
 
 
 def test_structured_script_and_review(tmp_path):
-    from app.editorial_local_writer import SCRIPT_RESPONSE_SCHEMA, FINDINGS_RESPONSE_SCHEMA
-    from app.editorial_verification import review_script, correct_script
+    from app.editorial_local_writer import SCRIPT_RESPONSE_SCHEMA
+    from app.editorial_verification import review_script, correct_script, PASSAGE_FINDINGS_SCHEMA
     store = EditorialStore(tmp_path / "editorial.sqlite3")
     store.initialize()
     key = store.create("Test")[0]["id"]
@@ -63,8 +63,8 @@ def test_structured_script_and_review(tmp_path):
         def structured(self, prompt, schema):
             if schema == SCRIPT_RESPONSE_SCHEMA:
                 return json.dumps(script)
-            assert schema == FINDINGS_RESPONSE_SCHEMA
-            return json.dumps({"findings":[{"quote":"A report exists.","reason":"Check source","severity":"advisory"}]})
+            assert schema == PASSAGE_FINDINGS_SCHEMA
+            return json.dumps({"findings":[{"passage_id":"p1","reason":"Check source","severity":"advisory"}]})
     writer = Writer()
     _, state, payloads = generate_script(store, key, 2, writer, "local")
     assert not state.approved(Stage.SCRIPT)

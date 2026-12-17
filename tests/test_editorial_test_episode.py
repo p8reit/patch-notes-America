@@ -217,3 +217,43 @@ def test_related_fallback_requires_evidence_confirmation(tmp_path, accepted):
     assert not ws.store.list()
     if not accepted:
         assert job["research"] is None
+
+
+def test_retry_writing_uses_saved_research_and_preserves_failed_job(tmp_path):
+    ws = prepared(tmp_path)
+    class BadReviewer(Writer):
+        def __call__(self, prompt):
+            if prompt.startswith("Audit"):
+                return json.dumps({"findings":[{"quote":"Invented", "reason":"Check", "severity":"blocking"}]})
+            return super().__call__(prompt)
+    ws.test_episode.writer = BadReviewer()
+    old = ws.test_episode.enqueue("", 5)
+    assert ws.test_episode.tick()
+    original = ws.test_episode.records()[0]
+    assert original["status"] == "failed" and original["research"]
+    assert "Retry writing from saved research" in ws.page()
+    ws.test_episode.writer = Writer()
+    def forbidden(*args, **kwargs):
+        pytest.fail("Retry must not fetch news or articles")
+    ws.discovery.fetch = ws.test_episode.collect = forbidden
+    ws.apply({"token":ws.token,"action":"retry_test_writing","job":old})
+    with pytest.raises(ValueError, match="already"):
+        ws.test_episode.retry_writing(old)
+    assert ws.test_episode.tick()
+    job, prior = ws.test_episode.records()[:2]
+    assert job["status"] == "completed", job["detail"]
+    assert job["id"] != old
+    assert job["research"] == original["research"]
+    assert prior == original
+    assert json.loads(job["diagnostics"])[-1]["from_job"] == old
+    assert not ws.store.list()
+    with pytest.raises(ValueError, match="Only a failed"):
+        ws.test_episode.retry_writing(job["id"])
+
+
+def test_retry_writing_requires_saved_research(tmp_path):
+    ws = prepared(tmp_path)
+    key = ws.test_episode.enqueue("astronomy", 5)
+    assert ws.test_episode.tick()
+    with pytest.raises(ValueError, match="saved research"):
+        ws.test_episode.retry_writing(key)

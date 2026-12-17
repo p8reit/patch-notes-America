@@ -14,7 +14,7 @@ from app.editorial_article import collect_article
 from app.editorial_story_rank import rank_stories, tokens, same_story
 from app.editorial_story_candidates import related_pairs, check_related_evidence
 from app.editorial_local_writer import load_policy
-from app.editorial_research_prompt import research_prompt, request_research
+from app.editorial_research_prompt import research_prompt, request_research, parse_research_response
 from app.editorial_preview import build_preview
 from app.editorial_workflow import Stage, fingerprint
 from app.editorial_research import validate_dossier
@@ -136,6 +136,34 @@ class TestEpisodeWorker:
                          (key, direction, minutes, json.dumps(feeds)))
         return key
 
+    def retry_writing(self, key):
+        """Queue a fresh preview using only the exact saved research of a failed test."""
+        if self.writer is None:
+            raise ValueError("Configure a local model first")
+        with closing(self.connect()) as conn, conn:
+            conn.execute("BEGIN IMMEDIATE")
+            if conn.execute("SELECT 1 FROM test_episode WHERE status IN ('queued','discovering','collecting','researching','writing')").fetchone():
+                raise ValueError("A test episode is already queued or running")
+            row = conn.execute("SELECT * FROM test_episode WHERE id=?", (key,)).fetchone()
+            if (row is None or row["status"] not in ("failed", "interrupted")
+                    or not row["research"] or not row["title"] or row["result"]):
+                raise ValueError("Only a failed or interrupted test with saved research can retry writing")
+            research = validate_dossier(json.loads(row["research"]))
+            sources = research.get("source_excerpts", [])
+            # Revalidate original evidence shape and canonical source binding.
+            research_prompt({"title": row["title"]}, sources, load_policy())
+            parse_research_response(row["research"], sources)
+            if len({urlsplit(s["url"]).hostname for s in sources}) < 2:
+                raise ValueError("Retry requires two saved source hostnames")
+            diagnostics = json.loads(row["diagnostics"])
+            diagnostics.append({"kind": "writing_retry", "from_job": key,
+                                "research_digest": fingerprint(research)})
+            new = uuid4().hex
+            conn.execute("INSERT INTO test_episode VALUES (?,?,?,?,'queued','',?,?,NULL,?)",
+                         (new, row["direction"], row["minutes"], row["feeds"], row["title"],
+                          row["research"], json.dumps(diagnostics, ensure_ascii=False)))
+        return new
+
     def update(self, key, status, detail="", **fields):
         # Column names are internal constants, never request parameters.
         allowed = {"title", "research", "result", "diagnostics"}
@@ -157,11 +185,17 @@ class TestEpisodeWorker:
             if row is None:
                 return False
             job = dict(row)
-            conn.execute("UPDATE test_episode SET status='discovering' WHERE id=?", (job["id"],))
+            status = "writing" if job["research"] else "discovering"
+            conn.execute("UPDATE test_episode SET status=? WHERE id=?", (status, job["id"]))
             previous = [dict(r) for r in conn.execute("SELECT title,research FROM test_episode WHERE status='completed' ORDER BY rowid DESC LIMIT 200")]
         key = job["id"]
         diagnostics = []
         try:
+            if job["research"]:
+                diagnostics = json.loads(job["diagnostics"])
+                research = validate_dossier(json.loads(job["research"]))
+                self.complete_preview(key, job["title"], research, job["minutes"])
+                return True
             now = datetime.now(timezone.utc)
             found = discover(json.loads(job["feeds"]), self.discovery.fetch, now=now)
             diagnostics.extend({"kind": "feed", **report} for report in found["feed_health"])
@@ -253,15 +287,18 @@ class TestEpisodeWorker:
             research["source_excerpts"] = sources
             research["generation"] = {"model": self.writer.model, "policy_version": policy["version"]}
             self.update(key, "writing", research=json.dumps(research, ensure_ascii=False))
-            if self.stop.is_set():
-                raise InterruptedError("Test episode stopped")
-            package = build_preview(title, research, self.writer, job["minutes"], fingerprint(research))
-            self.update(key, "completed", result=json.dumps(package, ensure_ascii=False))
+            self.complete_preview(key, title, research, job["minutes"])
         except InterruptedError as exc:
             self.update(key, "interrupted", str(exc))
         except Exception as exc:
             self.update(key, "failed", str(exc)[:500], diagnostics=json.dumps(diagnostics, ensure_ascii=False))
         return True
+
+    def complete_preview(self, key, title, research, minutes):
+        if self.stop.is_set():
+            raise InterruptedError("Test episode stopped")
+        package = build_preview(title, research, self.writer, minutes, fingerprint(research))
+        self.update(key, "completed", result=json.dumps(package, ensure_ascii=False))
 
     def start(self):
         with closing(self.connect()) as conn, conn:
