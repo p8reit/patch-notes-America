@@ -12,6 +12,7 @@ from app.editorial_discovery import discover
 from app.editorial_discovery_worker import validate_feeds
 from app.editorial_article import collect_article
 from app.editorial_story_rank import rank_stories, tokens, same_story
+from app.editorial_story_candidates import related_pairs, check_related_evidence
 from app.editorial_local_writer import load_policy
 from app.editorial_research_prompt import research_prompt, request_research
 from app.editorial_preview import build_preview
@@ -188,10 +189,18 @@ class TestEpisodeWorker:
                     return len(matched)
                 groups = [g for g in groups if topic_score(g)]
                 groups.sort(key=lambda g: (-topic_score(g), -g["score"], g["title"]))
+            strict_matches = len(groups)
+            if not groups:
+                # The live feed corpus may have no near-identical headlines. Consider
+                # related articles, but require an explicit check of their actual text.
+                fresh = [i for i in items if i["payload"]["url"] not in previous_urls
+                         and not any(same_story(i["payload"]["title"], t) for t in previous_titles)]
+                groups = related_pairs(fresh, direction)
             diagnostics.append({"kind": "selection", "candidates": len(items),
                                 "story_groups": len(ranked), "multi_host_groups": len(multi_host),
                                 "duplicates_excluded": len(multi_host) - before_topic,
-                                "topic_matches": len(groups)})
+                                "topic_matches": strict_matches,
+                                "related_candidates": len(groups) if not strict_matches else 0})
             self.update(key, "discovering", diagnostics=json.dumps(diagnostics, ensure_ascii=False))
             if not groups:
                 raise ValueError("No new matching multi-host story in configured feeds; try a broader topic or more feeds")
@@ -219,10 +228,21 @@ class TestEpisodeWorker:
                     if len(sources) == MAX_SOURCES:
                         break
                 if len(sources) >= 2:
+                    if group.get("match") == "related_candidate":
+                        try:
+                            accepted, reason = check_related_evidence(sources, self.writer)
+                        except (ValueError, TypeError, KeyError) as exc:
+                            accepted, reason = False, str(exc)[:500]
+                        diagnostics.append({"kind": "related_evidence", "title": group["title"],
+                                            "accepted": accepted, "reason": reason})
+                        self.update(key, "collecting", diagnostics=json.dumps(diagnostics, ensure_ascii=False))
+                        if not accepted:
+                            sources = []
+                            continue
                     break
             self.update(key, "collecting", diagnostics=json.dumps(diagnostics, ensure_ascii=False))
             if len(sources) < 2:
-                raise ValueError("Insufficient accessible article evidence from distinct hostnames")
+                raise ValueError("Insufficient accessible article evidence from distinct hostnames or related-evidence check rejected the available pairs")
             if self.stop.is_set():
                 raise InterruptedError("Test episode stopped")
             title = group["title"]

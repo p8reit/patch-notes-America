@@ -187,3 +187,33 @@ def test_overview_shows_active_test_stage(tmp_path):
     page = ws.page()
     assert "Active tests: 0" in page
     assert "Completed tests: 1" in page
+
+
+@pytest.mark.parametrize("accepted", [True, False])
+def test_related_fallback_requires_evidence_confirmation(tmp_path, accepted):
+    ws = prepared(tmp_path)
+    def fetch(url):
+        if "example.org" in url:
+            title, summary = "Lithium battery factory opens in Nevada", "Redwood launches recycling plant"
+        else:
+            title, summary = "Redwood expands recycling capacity", "Nevada lithium battery factory opened Tuesday"
+        return f"<rss><channel><item><title>{title}</title><description>{summary}</description><link>{url}/article</link></item></channel></rss>".encode()
+    ws.discovery.fetch = fetch
+    class RelatedWriter(Writer):
+        def __call__(self, prompt):
+            if prompt.startswith("Decide if these two"):
+                sources = json.loads(prompt.split("INPUT JSON:\n",1)[1])
+                return json.dumps({"related":accepted,"reason":"Fixture decision","quotes":[
+                    {"source_id":s["id"],"quote":s["excerpt"][:80]} for s in sources]})
+            return super().__call__(prompt)
+    ws.test_episode.writer = RelatedWriter()
+    ws.test_episode.enqueue("",5)
+    assert ws.test_episode.tick()
+    job = ws.test_episode.records()[0]
+    assert job["status"] == ("completed" if accepted else "failed"), job["detail"]
+    diagnostics = json.loads(job["diagnostics"])
+    assert next(d for d in diagnostics if d["kind"]=="selection")["related_candidates"] == 1
+    assert next(d for d in diagnostics if d["kind"]=="related_evidence")["accepted"] == accepted
+    assert not ws.store.list()
+    if not accepted:
+        assert job["research"] is None
