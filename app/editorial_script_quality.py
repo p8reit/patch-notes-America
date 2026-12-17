@@ -1,8 +1,9 @@
 """Deterministic editorial checks; not independent factual verification."""
 import re
+from math import ceil, floor
 
 # Acceptance tolerance around the requested spoken word count, not an audio guarantee.
-DURATION_TOLERANCE = 0.15
+DURATION_TOLERANCE_PERCENT = 15
 REPEATED_WORDS = 12
 WEB_ADDRESS = re.compile(
     r"(?i)\b(?:https?://[^\s<>]+|www\.[^\s<>]+|"
@@ -31,8 +32,8 @@ def quality_findings(script, policy):
     target = script.get("target_minutes")
     actual = len((cold_open + " " + transcript).split())
     if isinstance(target, (int, float)) and not isinstance(target, bool) and target > 0:
-        lower = int(target * wpm * (1-DURATION_TOLERANCE))
-        upper = int(target * wpm * (1+DURATION_TOLERANCE))
+        lower = ceil(target * wpm * (100-DURATION_TOLERANCE_PERCENT) / 100)
+        upper = floor(target * wpm * (100+DURATION_TOLERANCE_PERCENT) / 100)
         if not lower <= actual <= upper:
             add(transcript or cold_open,
                 f"Spoken word count {actual} is outside {lower}–{upper} for the {target}-minute target. "

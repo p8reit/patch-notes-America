@@ -72,3 +72,10 @@ def test_preview_correction_runs_and_still_requires_clean_final_review():
     assert result["passes"][0]["findings"][0]["severity"] == "blocking"
     assert result["passes"][-1]["findings"] == []
     assert result["passes"][-1]["digest"] == fingerprint(result["script"])
+
+
+def test_duration_boundaries():
+    for count in (594, 595, 805, 806):
+        script = {"cold_open":"Welcome.", "transcript":" ".join(f"word{i}" for i in range(count-1)),
+                  "description":"Report.", "target_minutes":5}
+        assert bool(quality_findings(script, POLICY)) == (count in (594, 806))
