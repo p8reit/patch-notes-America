@@ -21,3 +21,5 @@ or port changes are included.
 Test: PYTHONPATH=. pytest -q tests/test_editorial_local_writer.py
 
 Structured research requests return source IDs; the application hydrates source metadata from the exact supplied excerpts before dossier validation. Unknown IDs, duplicate references and explicitly altered metadata remain rejected. Plain callable adapters keep the existing full-metadata validation contract.
+
+Structured research requires non-empty, claim-specific evidence notes. If the model returns a dossier that fails validation, the adapter makes one fresh structured request using the original evidence and corrective instructions. It does not reuse rejected output, fill in notes or weaken dossier validation. A second validation failure remains a failed research job. Transport errors are not retried by this mechanism.

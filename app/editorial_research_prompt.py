@@ -1,5 +1,6 @@
 """Build a research request from explicitly supplied source excerpts."""
 import json
+import logging
 
 from app.editorial_research import validate_dossier
 
@@ -25,7 +26,7 @@ RESEARCH_RESPONSE_SCHEMA = {
                     "properties": {
                         "source_id": {"type": "string"},
                         "relation": {"type": "string", "enum": ["supports", "contradicts", "context"]},
-                        "note": {"type": "string"},
+                        "note": {"type": "string", "minLength": 1},
                     },
                 }},
             },
@@ -47,7 +48,24 @@ def request_research(writer, prompt, sources):
     instructions, separator, evidence = prompt.partition("INPUT JSON:\n")
     instructions = instructions.replace(
         "Copy source metadata exactly, including published_on if present. Omit excerpts from output sources. ", "")
-    raw = structured(instructions + "\n" + rule + separator + evidence, RESEARCH_RESPONSE_SCHEMA)
+    initial = instructions + "\n" + rule
+    raw = structured(initial + separator + evidence, RESEARCH_RESPONSE_SCHEMA)
+    try:
+        return parse_research_response(raw, sources, hydrate=True)
+    except ValueError:
+        # Retry invalid model output once using the original evidence. Never feed
+        # rejected model text back as evidence or manufacture missing explanations.
+        logging.getLogger(__name__).warning(
+            "Invalid structured research response; retrying once from original sources")
+    repair = (
+        "The previous response failed dossier validation. Generate a fresh complete dossier. "
+        "Every evidence item must have a non-empty note explaining how the cited source "
+        "supports, contradicts or provides context for this specific claim. "
+        "Do not use empty or whitespace-only notes. If no evidence can be explained, "
+        "omit the evidence item and mark the claim unverified or uncertain as appropriate. "
+        "Use the original source IDs. Check every claim and evidence item before returning JSON.\n"
+    )
+    raw = structured(initial + repair + separator + evidence, RESEARCH_RESPONSE_SCHEMA)
     return parse_research_response(raw, sources, hydrate=True)
 
 
@@ -70,7 +88,11 @@ def research_prompt(candidate: dict, sources: list[dict], policy: dict) -> str:
         "Use only supplied source IDs and metadata. Never invent evidence or quotations. "
         "Separate supported, contradicted, uncertain and unverified claims. "
          "Every claim needs id, statement, status and evidence (an array, possibly empty). "
-        "Each evidence item needs source_id, relation and note. "
+        "Each evidence item needs source_id, relation and a non-empty note. "
+        "Write a concise, specific sentence explaining the source's relationship to the claim. "
+        "Never leave a note blank or use a placeholder. "
+        "If you cannot explain the evidence, omit that item; use uncertain or unverified status "
+        "when corresponding support or contradiction cannot be established. "
         "Copy source metadata exactly, including published_on if present. Omit excerpts from output sources. "
         "Return angle, sources and claims at the top level; do not wrap the dossier. "
         "Return JSON only. Human review is mandatory; do not claim independent verification.\n"

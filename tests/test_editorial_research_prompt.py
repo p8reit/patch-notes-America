@@ -72,3 +72,63 @@ def test_structured_prompt_keeps_evidence_unchanged():
             return json.dumps({"angle":"Review","sources":[{"id":"s"}],
                                "claims":[{"id":"c","statement":"Report","status":"unverified"}]})
     assert request_research(Writer(), original, [source])["sources"][0]["url"] == source["url"]
+
+
+@pytest.mark.parametrize("invalid_note", ["", "   ", None])
+def test_structured_research_retries_blank_evidence_note(invalid_note):
+    from app.editorial_research_prompt import request_research
+    source = {"id":"s","title":"Report","url":"https://example.org/report",
+              "retrieved_on":"2026-12-15","excerpt":"The report was published on Monday."}
+    original = research_prompt({"title":"News"}, [source], {})
+    document = {"angle":"Review","sources":[{"id":"s"}],
+                "claims":[{"id":"c","statement":"Report published Monday","status":"supported",
+                           "evidence":[{"source_id":"s","relation":"supports","note":invalid_note}]}]}
+    class Writer:
+        calls = 0
+        def structured(self, prompt, schema):
+            self.calls += 1
+            assert schema["properties"]["claims"]["items"]["properties"]["evidence"]["items"]["properties"]["note"]["minLength"] == 1
+            assert json.loads(prompt.split("INPUT JSON:\n",1)[1])["sources"] == [source]
+            assert "non-empty note" in prompt
+            if self.calls == 2:
+                assert "previous response failed dossier validation" in prompt
+                document["claims"][0]["evidence"][0]["note"] = source["excerpt"]
+            return json.dumps(document)
+    writer = Writer()
+    result = request_research(writer, original, [source])
+    assert writer.calls == 2
+    assert result["claims"][0]["evidence"][0]["note"] == source["excerpt"]
+
+
+def test_invalid_structured_research_stops_after_one_retry():
+    from app.editorial_research_prompt import request_research
+    source = {"id":"s","title":"Report","url":"https://example.org/report",
+              "retrieved_on":"2026-12-15","excerpt":"Report."}
+    document = {"angle":"Review","sources":[{"id":"s"}],
+                "claims":[{"id":"c","statement":"Report exists","status":"supported",
+                           "evidence":[{"source_id":"s","relation":"supports","note":""}]}]}
+    class Writer:
+        calls = 0
+        def structured(self, prompt, schema):
+            self.calls += 1
+            return json.dumps(document)
+    writer = Writer()
+    with pytest.raises(ValueError, match="Evidence explanation is required"):
+        request_research(writer, research_prompt({"title":"News"}, [source], {}), [source])
+    assert writer.calls == 2
+    with pytest.raises(ValueError, match="Evidence explanation is required"):
+        parse_research_response(json.dumps({**document, "sources":[
+            {k:v for k,v in source.items() if k!="excerpt"}]}), [source])
+
+
+def test_transport_failure_is_not_retried():
+    from app.editorial_research_prompt import request_research
+    class Writer:
+        calls = 0
+        def structured(self, prompt, schema):
+            self.calls += 1
+            raise ValueError("Local Ollama request failed")
+    writer = Writer()
+    with pytest.raises(ValueError, match="Local Ollama request failed"):
+        request_research(writer, "research", [])
+    assert writer.calls == 1
