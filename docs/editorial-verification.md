@@ -42,8 +42,8 @@ requests a single new explanatory passage of at most 350 target words, rather
 than another complete script. Python inserts it before the final paragraph,
 falling back to the final sentence, and recomputes spoken length. The original
 cold open, description, image prompt and research remain unchanged. These
-expansion requests have a dedicated 1,024-token output allowance; other requests
-keep their existing budget and context. The assembled script, including the new
+expansion requests have a dedicated 1,024-token output allowance; their
+context is unchanged. The assembled script, including the new
 passage, is reviewed in full. No generated addition is treated as evidence.
 An incomplete Ollama response is distinguished from service failures and reports
 available prompt/output token counts without exposing partial text. Truncated
@@ -56,6 +56,22 @@ only blockers are sent for repair, the exact acceptable word range is supplied,
 and a correction that moves farther outside that range is rejected before
 re-review. A rejected correction consumes an attempt and is logged, while the
 last reviewed draft and its digest remain intact.
+For structured previews already within the duration range, factual and policy
+repairs now request a small array of passage replacements instead of the full
+script. Each correction attempt permits up to eight uniquely anchored blocking
+passages and 350 total replacement words, with a per-passage word/character cap
+and a 2,048-token output budget. The decoder is constrained to eligible passage
+IDs and the application validates the entire response before applying exact
+offset replacements. It preserves unaffected narration, cold open, description,
+image prompt and generation metadata. Ambiguous or unlocatable quotes are not
+guessed; the original blockers remain unresolved. An empty edit list never
+clears a finding, and unsupported or malformed edits cannot waive a review.
+The model is instructed to omit changes based on misidentified passages or
+findings contradicted by their own evidence. Any changed draft must undergo a
+fresh full-script review, with the same duration and deterministic quality gates.
+A malformed or truncated patch preserves the prior reviewed draft. Out-of-range
+duration handling, non-structured adapters, and production correction behavior
+remain unchanged. Context and non-patch output budgets are unchanged.
 A completed one-shot test marked attention can explicitly **Re-review and
 correct saved draft**. A new test record binds the original research digest,
 script digest and selected reviewer, and revalidates them when running. It

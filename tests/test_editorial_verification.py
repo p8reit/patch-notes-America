@@ -373,3 +373,145 @@ def test_absent_explicit_year_blocks_even_if_model_omits_it(truncated):
     assert draft == script
     assert any(f["severity"] == "blocking" and "Explicit year 1978" in f["reason"]
                for f in passes[-1]["findings"])
+
+
+def preview_script(count=700):
+    transcript = "Supported introduction. Unsupported detail. The 1978 law was disputed. Supported ending."
+    transcript += "\n\n" + " ".join(f"word{i}" for i in range(count - len(transcript.split()) - 1))
+    return {"transcript": transcript, "cold_open": "Welcome.", "description": "Report.",
+            "image_prompt": "Blueprint", "target_minutes": 5, "word_count": count,
+            "generation": {"model": "test", "research_digest": "original"}}
+
+
+def test_targeted_preview_correction_preserves_unaffected_text_and_requires_final_review():
+    from app.editorial_verification import review_and_correct
+    from app.editorial_workflow import fingerprint
+
+    script = preview_script()
+    original = json.dumps(script)
+
+    class Writer:
+        reviews = 0
+        edits = 0
+        def structured(self, prompt, schema):
+            data = json.loads(prompt.split("INPUT JSON:\n", 1)[1])
+            if schema.get("required") == ["edits"]:
+                self.edits += 1
+                assert list(data["targets"]) == ["p2", "p3"]
+                fields = schema["properties"]["edits"]["items"]["properties"]
+                assert fields["passage_id"]["enum"] == ["p2", "p3"]
+                assert "net change -105 to +105" in prompt
+                assert "Omit an edit if the finding is false" in prompt
+                return json.dumps({"edits": [
+                    {"passage_id": "p2", "replacement": "Supported detail."},
+                    {"passage_id": "p3", "replacement": "The law was disputed."},
+                ]})
+            self.reviews += 1
+            if self.reviews == 1:
+                return json.dumps({"findings": [
+                    finding(passage_id="p2", reason="Unsupported detail"),
+                    finding(passage_id="p1", reason="Optional transition", kind="style", severity="advisory")
+                ]})
+            assert data["passages"]["p2"]["text"] == "Supported detail."
+            assert data["passages"]["p3"]["text"] == "The law was disputed."
+            return '{"findings":[]}'
+
+    writer = Writer()
+    revised, reports = review_and_correct(RESEARCH, script, writer, preview=True)
+    assert writer.edits == 1 and writer.reviews == 2
+    assert json.dumps(script) == original
+    expected = script["transcript"].replace("Unsupported detail.", "Supported detail.").replace("The 1978 law", "The law")
+    assert revised["transcript"] == expected
+    assert revised["word_count"] == 699
+    assert revised["generation"] == script["generation"]
+    assert all(revised[k] == script[k] for k in ("cold_open", "description", "image_prompt"))
+    assert reports[0]["digest"] == fingerprint(script)
+    assert reports[-1] == {"digest": fingerprint(revised), "findings": []}
+
+
+@pytest.mark.parametrize("edits", [
+    [{"passage_id": "p999", "replacement": "Invented."}],
+    [{"passage_id": "p2", "replacement": "New."}, {"passage_id": "p2", "replacement": "Again."}],
+    [{"passage_id": "p1", "replacement": "Unauthorized edit."}],
+    [{"passage_id": "p2", "replacement": "word " * 151}],
+    [{"passage_id": "p2", "replacement": "New.", "field": "description"}],
+])
+def test_targeted_preview_rejects_invalid_edit_atomically(edits):
+    from app.editorial_verification import apply_passage_edits, correction_targets, InvalidCorrectionResponse
+
+    script = preview_script()
+    saved = json.dumps(script)
+    targets = correction_targets(script, [{"quote": "Unsupported detail.", "reason": "Check", "severity": "blocking"}])
+    with pytest.raises(InvalidCorrectionResponse):
+        apply_passage_edits(script, targets, json.dumps({"edits": edits}))
+    assert json.dumps(script) == saved
+
+
+def test_ambiguous_anchor_is_not_rewritten_and_remains_blocked():
+    from app.editorial_verification import review_and_correct
+
+    script = preview_script()
+    script["description"] = "Unsupported detail."
+    class Writer:
+        calls = 0
+        def structured(self, prompt, schema):
+            self.calls += 1
+            assert schema.get("required") != ["edits"], "Ambiguous target must not be edited"
+            # No source excerpts, so only this ambiguous blocker exists.
+            return json.dumps({"findings": [finding(passage_id="p2")]})
+
+    writer = Writer()
+    revised, reports = review_and_correct({}, script, writer, preview=True)
+    assert writer.calls == 1 and revised == script
+    assert reports[-1]["findings"][0]["severity"] == "blocking"
+
+
+@pytest.mark.parametrize("mode", ["truncated", "declined", "duration"])
+def test_targeted_preview_retains_last_reviewed_draft(mode):
+    from app.editorial_verification import review_and_correct
+    from app.editorial_local_writer import parse_model_response
+    from app.editorial_workflow import fingerprint
+
+    script = preview_script(595)
+    class Writer:
+        edits = 0
+        reviews = 0
+        def structured(self, prompt, schema):
+            if schema.get("required") == ["edits"]:
+                self.edits += 1
+                if mode == "truncated":
+                    return parse_model_response(json.dumps({"done": True, "done_reason": "length",
+                                                            "eval_count": 2048}))
+                if mode == "declined":
+                    return '{"edits":[]}'
+                return '{"edits":[{"passage_id":"p2","replacement":""}]}'
+            self.reviews += 1
+            return json.dumps({"findings": [finding(passage_id="p2")]})
+
+    writer = Writer()
+    revised, reports = review_and_correct({}, script, writer, preview=True)
+    assert revised == script
+    assert writer.reviews == 1
+    assert writer.edits == (2 if mode == "duration" else 1)
+    assert reports[-1]["digest"] == fingerprint(script)
+    assert reports[-1]["findings"][0]["severity"] == "blocking"
+
+
+def test_targeted_preview_rejects_deleting_required_field():
+    from app.editorial_verification import apply_passage_edits, correction_targets, InvalidCorrectionResponse
+
+    script = preview_script()
+    targets = correction_targets(script, [{"quote": "Welcome.", "reason": "Check", "severity": "blocking"}])
+    key = next(iter(targets))
+    with pytest.raises(InvalidCorrectionResponse, match="required script field"):
+        apply_passage_edits(script, targets, json.dumps({"edits": [
+            {"passage_id": key, "replacement": ""}
+        ]}))
+
+
+def test_targeted_preview_skips_chunk_cutting_across_word():
+    from app.editorial_verification import correction_targets, script_passages
+
+    script = {"transcript": "x" * 1800 + "y" * 50}
+    quote = script_passages(script)["p2"]["text"]
+    assert not correction_targets(script, [{"quote": quote, "reason": "Check", "severity": "blocking"}])

@@ -98,3 +98,16 @@ def test_structured_script_and_review(tmp_path):
     script["transcript"] = ""
     with pytest.raises(ValueError, match="Correction"):
         correct_script(dossier, payloads["script"], [], writer)
+
+
+def test_passage_edits_have_bounded_independent_output_budget():
+    from app.editorial_local_writer import request_payload, SCRIPT_RESPONSE_SCHEMA
+    from app.editorial_verification import passage_edits_schema
+
+    schema = passage_edits_schema({"p2": {}, "p9": {}})
+    patch = request_payload("model", 16384, "patch", schema)
+    full = request_payload("model", 16384, "write", SCRIPT_RESPONSE_SCHEMA)
+    assert patch["options"]["num_predict"] == 2048
+    assert full["options"]["num_predict"] == 8192
+    assert patch["options"]["num_ctx"] == full["options"]["num_ctx"] == 16384
+    assert schema["properties"]["edits"]["maxItems"] == 2

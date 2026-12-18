@@ -353,11 +353,12 @@ def test_retry_review_preserves_original_and_skips_initial_writing(tmp_path):
         def structured(self, prompt, schema):
             self.calls.append(prompt)
             data = json.loads(prompt.split("INPUT JSON:\n", 1)[1])
-            if schema == SCRIPT_RESPONSE_SCHEMA:
-                assert prompt.startswith("Revise")
-                assert data["script"] == script
-                return json.dumps({**{k: script[k] for k in ("cold_open", "description", "image_prompt")},
-                                   "transcript": script["transcript"].replace("Unsupported", "Supported")})
+            assert schema != SCRIPT_RESPONSE_SCHEMA, "Review retry must not regenerate the full script"
+            if schema.get("required") == ["edits"]:
+                assert prompt.startswith("Patch")
+                assert list(data["targets"]) == ["p1"]
+                assert data["targets"]["p1"]["text"] == "Unsupported detail."
+                return json.dumps({"edits": [{"passage_id": "p1", "replacement": "Supported detail."}]})
             assert prompt.startswith("Audit")
             if len(self.calls) == 1:
                 assert data["passages"]["p1"]["text"] == "Unsupported detail."
@@ -391,6 +392,8 @@ def test_retry_review_preserves_original_and_skips_initial_writing(tmp_path):
     assert new["passes"][0]["digest"] == fingerprint(script)
     assert new["passes"][-1]["digest"] == fingerprint(new["script"])
     assert new["script"]["generation"] == script["generation"]
+    assert new["script"]["transcript"] == script["transcript"].replace("Unsupported", "Supported")
+    assert all(new["script"][k] == script[k] for k in ("cold_open", "description", "image_prompt"))
     assert not ws.store.list()
     # Even a reviewed retry must be explicitly adopted after research approval.
     key = ws.test_episode.handoff(job["id"], ws.store)
