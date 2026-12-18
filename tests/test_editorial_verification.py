@@ -162,6 +162,52 @@ def test_identical_evidence_phrase_cannot_be_used_as_a_contradiction():
     assert writer.calls == 2
 
 
+@pytest.mark.parametrize("kind, severity", [
+    ("unsupported", "blocking"), ("policy", "blocking"), ("style", "advisory"),
+])
+def test_valid_context_does_not_invalidate_non_contradiction_findings(kind, severity):
+    class Writer:
+        calls = 0
+        def structured(self, prompt, schema):
+            self.calls += 1
+            return json.dumps({"findings":[finding(kind=kind, severity="advisory", evidence_ref="e1")]})
+    writer = Writer()
+    result = review_script(RESEARCH, {"transcript":"There were 90 million units."}, writer)
+    assert writer.calls == 1
+    assert result == [{"quote":"There were 90 million units.", "severity":severity,
+                       "reason":"Check number [Context e1 (source:s): The reported quantity was 83.3 million units.]"}]
+
+
+def test_unknown_context_still_fails_closed():
+    class Writer:
+        calls = 0
+        def structured(self, prompt, schema):
+            self.calls += 1
+            return json.dumps({"findings":[finding(evidence_ref="e999")]})
+    writer = Writer()
+    with pytest.raises(ValueError, match="Unknown verification context"):
+        review_script(RESEARCH, {"transcript":"There were 90 million units."}, writer)
+    assert writer.calls == 2
+
+
+def test_invalid_correction_retains_blocking_preview_but_fails_production():
+    from app.editorial_verification import review_and_correct, InvalidCorrectionResponse
+    from app.editorial_local_writer import SCRIPT_RESPONSE_SCHEMA
+    from app.editorial_workflow import fingerprint
+    script = {"transcript":"There were 90 million units.", "cold_open":"Welcome.",
+              "description":"Report.", "image_prompt":"Blueprint"}
+    class Writer:
+        def structured(self, prompt, schema):
+            if schema == SCRIPT_RESPONSE_SCHEMA:
+                return 'not JSON'
+            return json.dumps({"findings":[finding(kind="unsupported")]})
+    result, passes = review_and_correct(RESEARCH, script, Writer(), preview=True)
+    assert result == script and passes[-1]["digest"] == fingerprint(script)
+    assert passes[-1]["findings"][0]["severity"] == "blocking"
+    with pytest.raises(InvalidCorrectionResponse):
+        review_and_correct(RESEARCH, script, Writer(), preview=False)
+
+
 def test_optional_style_is_advisory_but_only_blockers_drive_correction():
     from app.editorial_verification import review_and_correct
     from app.editorial_local_writer import SCRIPT_RESPONSE_SCHEMA

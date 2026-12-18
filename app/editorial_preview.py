@@ -6,17 +6,39 @@ import sqlite3
 from threading import Event, Thread
 from uuid import uuid4
 
-from app.editorial_local_writer import draft_script
+from app.editorial_local_writer import draft_script, load_policy
 from app.editorial_research import validate_dossier
+from app.editorial_script_quality import duration_gap, quality_findings
 from app.editorial_store import Conflict
-from app.editorial_verification import review_and_correct
-from app.editorial_workflow import Stage
+from app.editorial_verification import (MAX_CORRECTIONS, InvalidCorrectionResponse,
+                                        correct_script, review_and_correct)
+from app.editorial_workflow import Stage, fingerprint
 
 
 def build_preview(title, research, writer, minutes, digest):
     """Generate and review in memory without granting any approval."""
     script = draft_script(title, research, writer, writer.model, minutes, digest, preview=True)
-    script, reports = review_and_correct(research, script, writer, preview=True)
+    policy = load_policy()
+    reports = []
+    remaining = MAX_CORRECTIONS
+    gap = duration_gap(script, policy)
+    if gap and callable(getattr(writer, "structured", None)):
+        # Repair measurable length before spending a model call auditing a draft
+        # already known to be out of range. Share the existing correction budget.
+        remaining -= 1
+        findings = quality_findings(script, policy)
+        try:
+            revised = correct_script(research, script, findings, writer, preview=True)
+        except InvalidCorrectionResponse:
+            logging.getLogger(__name__).warning("Invalid duration repair; retaining initial preview")
+        else:
+            if duration_gap(revised, policy) < gap:
+                reports.append({"digest": fingerprint(script), "findings": findings})
+                script = revised
+            else:
+                logging.getLogger(__name__).warning("Duration repair did not improve the preview word count")
+    script, reviewed = review_and_correct(research, script, writer, corrections=remaining, preview=True)
+    reports.extend(reviewed)
     return {"research_digest": digest, "script": script,
             "review": "attention" if any(f["severity"] == "blocking" for f in reports[-1]["findings"]) else "reviewed",
             "passes": reports}

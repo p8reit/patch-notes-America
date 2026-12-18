@@ -36,6 +36,10 @@ class InvalidVerificationResponse(ValueError):
     """The reviewer exhausted its bounded validation retry, not a verified defect."""
 
 
+class InvalidCorrectionResponse(ValueError):
+    """The model returned an unusable revision, rather than a transport error."""
+
+
 def bounded_passages(text: str, limit: int) -> Iterator[str]:
     """Yield exact substrings, retaining sentence boundaries where practical."""
     for segment in SENTENCE_BREAK.split(text):
@@ -116,7 +120,12 @@ def parse_findings(raw, script, passages=None, evidence=None):
                     raise ValueError("Verification contradiction quotes text already present in the passage; select conflicting context")
                 reason += f" [Evidence {ref} ({source['source']}): {quote}]"
             elif ref:
-                raise ValueError("Unexpected verification evidence for non-contradiction finding")
+                # A reference can provide context for attribution, uncertainty or
+                # other findings without purporting to prove a contradiction.
+                source = (evidence or {}).get(ref)
+                if source is None:
+                    raise ValueError("Unknown verification context evidence passage ID")
+                reason += f" [Context {ref} ({source['source']}): {source['text']}]"
             # A factual or required policy concern cannot waive itself by being labelled advisory.
             # Optional style suggestions are not factual corrections.
             severity = "advisory" if kind == "style" and finding["severity"] == "advisory" else "blocking"
@@ -182,7 +191,8 @@ def review_script(research, script, writer, *, preview=False):
         "neutrality, repeated CTA, missing early humorous CTA, invented branding or missing constructive close) "
         "use kind 'policy'. Factual, attribution and required policy concerns are blocking. "
         "Use kind 'style' and severity 'advisory' only for optional, non-factual prose preferences; "
-        "omit minor suggestions. For all non-contradiction findings return empty evidence_ref. "
+        "omit minor suggestions. For non-contradiction findings, evidence_ref may be empty or select "
+        "an existing evidence ID that provides context; context does not establish a contradiction. "
         "A standalone cold open and description are different fields; do not count them as repeats "
         "just because they restate the same story. The description is a summary, not spoken narration. "
         "Software independently checks word count, cold-open length, verbatim repetition and web addresses; "
@@ -216,9 +226,15 @@ def correct_script(research,script,findings,writer, *, preview=False):
     duration = ""
     if bounds is not None:
         actual, lower, upper = bounds
+        goal = round(script["target_minutes"] * policy.get("estimated_words_per_minute", 140))
         duration = (f"The current combined cold open and transcript contain {actual} words. "
                     f"Return {lower}–{upper} combined spoken words, excluding the description and image prompt. "
                     "When expanding, use sourced explanation rather than repeating material or inventing facts. ")
+        if actual < lower:
+            duration += (f"Add approximately {goal-actual} net new spoken words to reach about {goal} words. "
+                         "Retain accurate existing material and expand distinct, supported explanations. ")
+        elif actual > upper:
+            duration += f"Remove approximately {actual-goal} net spoken words to reach about {goal} words. "
     prompt = (
         ("Revise this non-production preview using only supplied unapproved research. " if preview else
          "Revise the podcast script to resolve the supplied findings using only approved research. ") +
@@ -236,14 +252,17 @@ def correct_script(research,script,findings,writer, *, preview=False):
         + json.dumps({"research":research,"script":script,"findings":findings,"policy":policy},ensure_ascii=False)
     )
     raw = request_structured(writer, prompt, SCRIPT_RESPONSE_SCHEMA)
-    if len(raw)>MAX_RESPONSE:
-        raise ValueError("Correction response too large")
-    result = json.loads(raw)
+    if not isinstance(raw, str) or len(raw)>MAX_RESPONSE:
+        raise InvalidCorrectionResponse("Correction response missing or too large")
+    try:
+        result = json.loads(raw)
+    except ValueError as exc:
+        raise InvalidCorrectionResponse("Correction response is not valid JSON") from exc
     fields = ("transcript","cold_open","description","image_prompt")
     if not isinstance(result,dict) or any(not isinstance(result.get(k),str) or not result[k].strip() for k in fields):
-        raise ValueError("Correction must include all script fields")
+        raise InvalidCorrectionResponse("Correction must include all script fields")
     if len(result["image_prompt"])>2000:
-        raise ValueError("Image prompt too long")
+        raise InvalidCorrectionResponse("Correction image prompt too long")
     draft = {**script,**{k:result[k].strip() for k in fields}}
     words = len((draft["cold_open"]+" "+draft["transcript"]).split())
     draft.update(word_count=words,estimated_runtime_minutes=round(words/140,2))
@@ -273,7 +292,13 @@ def review_and_correct(research, script, writer, corrections=MAX_CORRECTIONS, *,
         blockers = [f for f in reports[-1]["findings"] if f["severity"] == "blocking"]
         if not blockers or attempt == corrections:
             break
-        revised = correct_script(research, script, blockers, writer, preview=preview)
+        try:
+            revised = correct_script(research, script, blockers, writer, preview=preview)
+        except InvalidCorrectionResponse:
+            if not preview:
+                raise
+            logging.getLogger(__name__).warning("Invalid editorial correction; retaining reviewed preview")
+            break
         if revised == script:
             break
         if duration_gap(revised, policy) > duration_gap(script, policy):

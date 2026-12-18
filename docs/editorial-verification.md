@@ -9,15 +9,25 @@ preserve common initials and titles. Numeric or other factual contradictions
 must select a numbered passage from supplied source excerpts or supported
 dossier claims. The application constrains the model's passage IDs and attaches
 the exact evidence text itself; the model does not transcribe an evidence quote.
+Other findings may omit an evidence ID or select a valid ID for context. The
+application labels that exact excerpt as context, not proof of a contradiction;
+unknown context IDs still fail validation.
 An unknown or ungrounded ID is retried once and then fails closed. If a structured
 review remains invalid after both attempts, a non-production preview retains
 the current draft with a blocking incomplete-verification finding and attention
-status, without a rewrite or script-adoption eligibility. Ordinary editorial
-verification failures remain retryable. This provenance check does not establish
+status, without a rewrite based on invalid findings or script-adoption eligibility.
+Ordinary editorial verification failures remain retryable. This provenance check does not establish
 that the model's interpretation of a genuine quote is correct. Unsupported
 factual claims and required editorial-policy defects block even if the model labels them advisory;
 only explicitly optional style suggestions may be advisory. Python checks
 spoken length, cold-open length, verbatim repetition and web addresses.
+For structured previews, a deterministic duration check triggers an early model
+repair if the initial draft is outside the allowed range. It gives the writer the
+actual count, target range and approximate net word adjustment, spends one of the
+existing two correction attempts, and retains the initial draft unless the gap
+strictly improves. An accepted repair retains a deterministic findings report
+for the initial draft and must undergo a full model review. A malformed revision
+does not replace an existing preview; service failures still surface as errors.
 The same bounded correction loop serves previews and editorial revisions:
 only blockers are sent for repair, the exact acceptable word range is supplied,
 and a correction that moves farther outside that range is rejected before

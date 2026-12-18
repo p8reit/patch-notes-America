@@ -53,26 +53,67 @@ def test_preview_correction_runs_and_still_requires_clean_final_review():
     research = {"angle":"Report","sources":[{"id":"s","title":"Report","url":"https://example.org/r",
                  "retrieved_on":"2026-12-15"}],
                 "claims":[{"id":"c","statement":"Report exists","status":"unverified"}]}
-    initial = {"transcript":"Short report.","cold_open":"Welcome.","description":"Report.",
+    initial = {"transcript":" ".join(f"word{i}" for i in range(520)),"cold_open":"Welcome.","description":"Report.",
                "image_prompt":"Blueprint"}
     fixed = {**initial,"transcript":" ".join(f"word{i}" for i in range(699))}
     class Writer:
         model = "test"
         corrections = 0
+        reviews = 0
         def structured(self, prompt, schema):
             if schema == SCRIPT_RESPONSE_SCHEMA:
                 if prompt.startswith("Revise"):
                     self.corrections += 1
+                    assert self.reviews == 0, "Repair known duration before model review"
+                    assert "Add approximately 179 net new spoken words" in prompt
                     return json.dumps(fixed)
                 return json.dumps(initial)
+            self.reviews += 1
+            data = json.loads(prompt.split("INPUT JSON:\n", 1)[1])
+            assert any("word698" in p["text"] for p in data["passages"].values())
             return '{"findings":[]}'
     writer = Writer()
     result = build_preview("Report",research,writer,5,fingerprint(research))
     assert writer.corrections == 1
+    assert writer.reviews == 1
     assert result["review"] == "reviewed"
     assert result["passes"][0]["findings"][0]["severity"] == "blocking"
     assert result["passes"][-1]["findings"] == []
     assert result["passes"][-1]["digest"] == fingerprint(result["script"])
+
+
+def test_no_improvement_in_duration_repair_retains_draft_and_limits_corrections():
+    from app.editorial_local_writer import SCRIPT_RESPONSE_SCHEMA
+    from app.editorial_workflow import fingerprint
+    research = {"angle":"Report","sources":[{"id":"s","title":"Report","url":"https://example.org/r",
+                 "retrieved_on":"2026-12-15"}],
+                "claims":[{"id":"c","statement":"Report exists","status":"unverified"}]}
+    initial = {"transcript":" ".join(f"word{i}" for i in range(520)), "cold_open":"Welcome.",
+               "description":"Report.", "image_prompt":"Blueprint"}
+    class Writer:
+        model = "test"
+        corrections = 0
+        reviews = 0
+        def structured(self, prompt, schema):
+            if schema == SCRIPT_RESPONSE_SCHEMA:
+                if prompt.startswith("Revise"):
+                    self.corrections += 1
+                    data = json.loads(prompt.split("INPUT JSON:\n",1)[1])
+                    assert data["script"]["transcript"] == initial["transcript"]
+                    if self.corrections == 1:
+                        assert self.reviews == 0
+                        return 'invalid JSON'
+                    return json.dumps({**initial, "transcript":"Far too short."})
+                return json.dumps(initial)
+            self.reviews += 1
+            return '{"findings":[]}'
+    writer = Writer()
+    result = build_preview("Report", research, writer, 5, fingerprint(research))
+    assert writer.corrections == 2 and writer.reviews == 1
+    assert result["script"]["transcript"] == initial["transcript"]
+    assert result["review"] == "attention"
+    assert result["passes"][-1]["digest"] == fingerprint(result["script"])
+    assert any("Spoken word count 521" in f["reason"] for f in result["passes"][-1]["findings"])
 
 
 def test_duration_boundaries():

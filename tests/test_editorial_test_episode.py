@@ -279,9 +279,16 @@ def test_invalid_numbered_review_retains_test_preview_but_prevents_adoption(tmp_
 
     class InvalidStructuredReviewer(Writer):
         reviews = 0
+        repairs = 0
         def structured(self, prompt, schema):
             if schema == SCRIPT_RESPONSE_SCHEMA:
-                assert not prompt.startswith("Revise"), "Unvalidated findings cannot trigger a rewrite"
+                if prompt.startswith("Revise"):
+                    assert self.reviews == 0, "Unvalidated findings cannot trigger a rewrite"
+                    self.repairs += 1
+                    data = json.loads(prompt.split("INPUT JSON:\n", 1)[1])
+                    assert all("Spoken word count" in f["reason"] for f in data["findings"])
+                    return json.dumps({"transcript":" ".join(f"word{i}" for i in range(699)),
+                        "cold_open":"Welcome.", "description":"Report.", "image_prompt":"Blueprint"})
                 return super().__call__(prompt)
             self.reviews += 1
             return json.dumps({"findings":[{"passage_id":"p1", "reason":"Claim conflict",
@@ -294,10 +301,11 @@ def test_invalid_numbered_review_retains_test_preview_but_prevents_adoption(tmp_
     job, prior = ws.test_episode.records()[:2]
     assert job["id"] == new and job["status"] == "completed"
     assert prior == original and job["research"] == original["research"]
-    assert writer.reviews == 2
+    assert writer.reviews == 2 and writer.repairs == 1
     assert not ws.store.list()
     package = json.loads(job["result"])
     assert package["review"] == "attention"
+    assert package["script"]["word_count"] == 700
     assert package["passes"][-1]["digest"] == fingerprint(package["script"])
     assert any(f["severity"] == "blocking" for f in package["passes"][-1]["findings"])
     assert "Verification incomplete after two attempts" in ws.page()
