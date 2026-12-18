@@ -28,6 +28,20 @@ existing two correction attempts, and retains the initial draft unless the gap
 strictly improves. An accepted repair retains a deterministic findings report
 for the initial draft and must undergo a full model review. A malformed revision
 does not replace an existing preview; service failures still surface as errors.
+For underlength previews, the early repair (and any later length-only repair)
+requests a single new explanatory passage of at most 350 target words, rather
+than another complete script. Python inserts it before the final paragraph,
+falling back to the final sentence, and recomputes spoken length. The original
+cold open, description, image prompt and research remain unchanged. These
+expansion requests have a dedicated 1,024-token output allowance; other requests
+keep their existing budget and context. The assembled script, including the new
+passage, is reviewed in full. No generated addition is treated as evidence.
+An incomplete Ollama response is distinguished from service failures and reports
+available prompt/output token counts without exposing partial text. Truncated
+initial writing fails explicitly; a truncated repair retains the current draft;
+a truncated review retains the current preview with a blocking incomplete-review
+finding rather than retrying an exhausted output. Production failures remain
+fail-closed and must be retried explicitly. No partial model output is accepted.
 The same bounded correction loop serves previews and editorial revisions:
 only blockers are sent for repair, the exact acceptable word range is supplied,
 and a correction that moves farther outside that range is rejected before

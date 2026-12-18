@@ -259,9 +259,10 @@ def test_retry_writing_requires_saved_research(tmp_path):
         ws.test_episode.retry_writing(key)
 
 
-def test_invalid_numbered_review_retains_test_preview_but_prevents_adoption(tmp_path):
+@pytest.mark.parametrize("truncated", [False, True])
+def test_invalid_numbered_review_retains_test_preview_but_prevents_adoption(tmp_path, truncated):
     from app.editorial_workflow import Stage, fingerprint
-    from app.editorial_local_writer import SCRIPT_RESPONSE_SCHEMA
+    from app.editorial_local_writer import SCRIPT_RESPONSE_SCHEMA, EXPANSION_RESPONSE_SCHEMA, parse_model_response
 
     ws = prepared(tmp_path)
 
@@ -281,16 +282,17 @@ def test_invalid_numbered_review_retains_test_preview_but_prevents_adoption(tmp_
         reviews = 0
         repairs = 0
         def structured(self, prompt, schema):
+            if schema == EXPANSION_RESPONSE_SCHEMA:
+                assert self.reviews == 0, "Unvalidated findings cannot trigger a rewrite"
+                self.repairs += 1
+                return json.dumps({"addition":" ".join(f"new{i}" for i in range(179))})
             if schema == SCRIPT_RESPONSE_SCHEMA:
-                if prompt.startswith("Revise"):
-                    assert self.reviews == 0, "Unvalidated findings cannot trigger a rewrite"
-                    self.repairs += 1
-                    data = json.loads(prompt.split("INPUT JSON:\n", 1)[1])
-                    assert all("Spoken word count" in f["reason"] for f in data["findings"])
-                    return json.dumps({"transcript":" ".join(f"word{i}" for i in range(699)),
-                        "cold_open":"Welcome.", "description":"Report.", "image_prompt":"Blueprint"})
-                return super().__call__(prompt)
+                assert not prompt.startswith("Revise")
+                return json.dumps({"transcript":" ".join(f"word{i}" for i in range(520)),
+                    "cold_open":"Welcome.", "description":"Report.", "image_prompt":"Blueprint"})
             self.reviews += 1
+            if truncated:
+                return parse_model_response(json.dumps({"done":True,"done_reason":"length","eval_count":8192}))
             return json.dumps({"findings":[{"passage_id":"p1", "reason":"Claim conflict",
                 "severity":"blocking", "kind":"contradiction", "evidence_ref":"e999"}]})
 
@@ -301,14 +303,15 @@ def test_invalid_numbered_review_retains_test_preview_but_prevents_adoption(tmp_
     job, prior = ws.test_episode.records()[:2]
     assert job["id"] == new and job["status"] == "completed"
     assert prior == original and job["research"] == original["research"]
-    assert writer.reviews == 2 and writer.repairs == 1
+    assert writer.reviews == (1 if truncated else 2) and writer.repairs == 1
     assert not ws.store.list()
     package = json.loads(job["result"])
     assert package["review"] == "attention"
     assert package["script"]["word_count"] == 700
     assert package["passes"][-1]["digest"] == fingerprint(package["script"])
     assert any(f["severity"] == "blocking" for f in package["passes"][-1]["findings"])
-    assert "Verification incomplete after two attempts" in ws.page()
+    assert ("Verification incomplete (model output truncated)" if truncated
+            else "Verification incomplete after two attempts") in ws.page()
 
     key = ws.test_episode.handoff(new, ws.store)
     _, state, _ = ws.store.get(key)

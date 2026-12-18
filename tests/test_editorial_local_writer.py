@@ -11,6 +11,29 @@ def test_local_only():
         LocalWriter("model", "https://example.org/api/chat")
 
 
+def test_expansion_has_small_independent_output_budget():
+    from app.editorial_local_writer import request_payload, EXPANSION_RESPONSE_SCHEMA, SCRIPT_RESPONSE_SCHEMA
+    expanded = request_payload("model", 16384, "expand", EXPANSION_RESPONSE_SCHEMA)
+    full = request_payload("model", 16384, "write", SCRIPT_RESPONSE_SCHEMA)
+    assert expanded["options"]["num_ctx"] == full["options"]["num_ctx"] == 16384
+    assert expanded["options"]["num_predict"] == 1024
+    assert full["options"]["num_predict"] == 8192
+
+
+@pytest.mark.parametrize("done, reason", [(True, "length"), (False, "stop")])
+def test_incomplete_model_response_reports_counts_and_never_returns_partial_text(done, reason):
+    from app.editorial_local_writer import parse_model_response, IncompleteModelResponse
+    raw = json.dumps({"done": done, "done_reason": reason, "prompt_eval_count": 4321,
+        "eval_count": 8192, "message": {"content": "Never publish partial content"}})
+    with pytest.raises(IncompleteModelResponse) as error:
+        parse_model_response(raw)
+    assert "prompt_eval_count=4321" in str(error.value)
+    assert "eval_count=8192" in str(error.value)
+    assert "Never publish partial content" not in str(error.value)
+    assert parse_model_response(json.dumps({"done": True, "done_reason": "stop",
+        "message": {"content": "complete"}})) == "complete"
+
+
 def test_research_to_script(tmp_path):
     store = EditorialStore(tmp_path / "editorial.sqlite3")
     store.initialize()

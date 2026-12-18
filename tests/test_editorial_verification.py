@@ -208,6 +208,33 @@ def test_invalid_correction_retains_blocking_preview_but_fails_production():
         review_and_correct(RESEARCH, script, Writer(), preview=False)
 
 
+@pytest.mark.parametrize("failure_stage", ["review", "correction"])
+def test_truncated_inference_preserves_preview_without_approval(failure_stage):
+    from app.editorial_verification import review_and_correct
+    from app.editorial_local_writer import SCRIPT_RESPONSE_SCHEMA, IncompleteModelResponse, parse_model_response
+    from app.editorial_workflow import fingerprint
+    script = {"transcript":"There were 90 million units.", "cold_open":"Welcome.",
+              "description":"Report.", "image_prompt":"Blueprint"}
+    class Writer:
+        calls = 0
+        def structured(self, prompt, schema):
+            self.calls += 1
+            if failure_stage == "review" or schema == SCRIPT_RESPONSE_SCHEMA:
+                return parse_model_response(json.dumps({"done":True,"done_reason":"length",
+                    "eval_count":8192}))
+            return json.dumps({"findings":[finding(kind="unsupported")]})
+    writer = Writer()
+    result, passes = review_and_correct(RESEARCH, script, writer, preview=True)
+    assert result == script and passes[-1]["digest"] == fingerprint(script)
+    assert writer.calls == (1 if failure_stage == "review" else 2)
+    assert passes[-1]["findings"][0]["severity"] == "blocking"
+    if failure_stage == "review":
+        assert "Verification incomplete" in passes[-1]["findings"][0]["reason"]
+        assert "eval_count=8192" in passes[-1]["findings"][0]["reason"]
+    with pytest.raises(IncompleteModelResponse):
+        review_and_correct(RESEARCH, script, Writer(), preview=False)
+
+
 def test_optional_style_is_advisory_but_only_blockers_drive_correction():
     from app.editorial_verification import review_and_correct
     from app.editorial_local_writer import SCRIPT_RESPONSE_SCHEMA

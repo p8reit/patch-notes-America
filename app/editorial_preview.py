@@ -6,18 +6,21 @@ import sqlite3
 from threading import Event, Thread
 from uuid import uuid4
 
-from app.editorial_local_writer import draft_script, load_policy
+from app.editorial_local_writer import draft_script, load_policy, IncompleteModelResponse
 from app.editorial_research import validate_dossier
-from app.editorial_script_quality import duration_gap, quality_findings
+from app.editorial_script_quality import duration_bounds, duration_gap, quality_findings
 from app.editorial_store import Conflict
 from app.editorial_verification import (MAX_CORRECTIONS, InvalidCorrectionResponse,
-                                        correct_script, review_and_correct)
+                                        correct_script, expand_preview, review_and_correct)
 from app.editorial_workflow import Stage, fingerprint
 
 
 def build_preview(title, research, writer, minutes, digest):
     """Generate and review in memory without granting any approval."""
-    script = draft_script(title, research, writer, writer.model, minutes, digest, preview=True)
+    try:
+        script = draft_script(title, research, writer, writer.model, minutes, digest, preview=True)
+    except IncompleteModelResponse as exc:
+        raise IncompleteModelResponse(f"Initial writing: {exc}") from exc
     policy = load_policy()
     reports = []
     remaining = MAX_CORRECTIONS
@@ -27,10 +30,12 @@ def build_preview(title, research, writer, minutes, digest):
         # already known to be out of range. Share the existing correction budget.
         remaining -= 1
         findings = quality_findings(script, policy)
+        actual, lower, _ = duration_bounds(script, policy)
         try:
-            revised = correct_script(research, script, findings, writer, preview=True)
-        except InvalidCorrectionResponse:
-            logging.getLogger(__name__).warning("Invalid duration repair; retaining initial preview")
+            revised = (expand_preview(research, script, writer, policy) if actual < lower
+                       else correct_script(research, script, findings, writer, preview=True))
+        except (InvalidCorrectionResponse, IncompleteModelResponse) as exc:
+            logging.getLogger(__name__).warning("Invalid duration repair; retaining initial preview: %s", exc)
         else:
             if duration_gap(revised, policy) < gap:
                 reports.append({"digest": fingerprint(script), "findings": findings})
