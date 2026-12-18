@@ -64,7 +64,8 @@ def test_structured_script_and_review(tmp_path):
             if schema == SCRIPT_RESPONSE_SCHEMA:
                 return json.dumps(script)
             assert schema == PASSAGE_FINDINGS_SCHEMA
-            return json.dumps({"findings":[{"passage_id":"p1","reason":"Check source","severity":"advisory"}]})
+            return json.dumps({"findings":[{"passage_id":"p1","reason":"Check source","severity":"advisory",
+                                            "kind":"unsupported","evidence_ref":"","evidence_quote":""}]})
     writer = Writer()
     _, state, payloads = generate_script(store, key, 2, writer, "local")
     assert not state.approved(Stage.SCRIPT)

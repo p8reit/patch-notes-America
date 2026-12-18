@@ -11,6 +11,26 @@ WEB_ADDRESS = re.compile(
 )
 
 
+def duration_bounds(script, policy):
+    """Return the actual spoken count and inclusive range, if a target is set."""
+    target = script.get("target_minutes")
+    if not isinstance(target, (int, float)) or isinstance(target, bool) or target <= 0:
+        return None
+    wpm = policy.get("estimated_words_per_minute", 140)
+    actual = len((script.get("cold_open", "") + " " + script.get("transcript", "")).split())
+    lower = ceil(target * wpm * (100-DURATION_TOLERANCE_PERCENT) / 100)
+    upper = floor(target * wpm * (100+DURATION_TOLERANCE_PERCENT) / 100)
+    return actual, lower, upper
+
+
+def duration_gap(script, policy):
+    bounds = duration_bounds(script, policy)
+    if bounds is None:
+        return 0
+    actual, lower, upper = bounds
+    return max(lower - actual, actual - upper, 0)
+
+
 def quality_findings(script, policy):
     """Return blocking findings anchored in the exact current spoken text."""
     transcript = script.get("transcript", "")
@@ -30,10 +50,9 @@ def quality_findings(script, policy):
 
     wpm = policy.get("estimated_words_per_minute", 140)
     target = script.get("target_minutes")
-    actual = len((cold_open + " " + transcript).split())
-    if isinstance(target, (int, float)) and not isinstance(target, bool) and target > 0:
-        lower = ceil(target * wpm * (100-DURATION_TOLERANCE_PERCENT) / 100)
-        upper = floor(target * wpm * (100+DURATION_TOLERANCE_PERCENT) / 100)
+    bounds = duration_bounds(script, policy)
+    if bounds is not None:
+        actual, lower, upper = bounds
         if not lower <= actual <= upper:
             add(transcript or cold_open,
                 f"Spoken word count {actual} is outside {lower}–{upper} for the {target}-minute target. "

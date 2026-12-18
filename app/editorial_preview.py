@@ -9,23 +9,14 @@ from uuid import uuid4
 from app.editorial_local_writer import draft_script
 from app.editorial_research import validate_dossier
 from app.editorial_store import Conflict
-from app.editorial_verification import review_script, correct_script, MAX_CORRECTIONS
-from app.editorial_workflow import Stage, fingerprint
+from app.editorial_verification import review_and_correct
+from app.editorial_workflow import Stage
 
 
 def build_preview(title, research, writer, minutes, digest):
     """Generate and review in memory without granting any approval."""
     script = draft_script(title, research, writer, writer.model, minutes, digest, preview=True)
-    reports = []
-    for attempt in range(MAX_CORRECTIONS + 1):
-        findings = review_script(research, script, writer, preview=True)
-        reports.append({"digest": fingerprint(script), "findings": findings})
-        if not any(f["severity"] == "blocking" for f in findings) or attempt == MAX_CORRECTIONS:
-            break
-        revised = correct_script(research, script, findings, writer, preview=True)
-        if revised == script:
-            break
-        script = revised
+    script, reports = review_and_correct(research, script, writer, preview=True)
     return {"research_digest": digest, "script": script,
             "review": "attention" if any(f["severity"] == "blocking" for f in reports[-1]["findings"]) else "reviewed",
             "passes": reports}
