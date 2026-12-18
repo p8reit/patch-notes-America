@@ -257,3 +257,54 @@ def test_retry_writing_requires_saved_research(tmp_path):
     assert ws.test_episode.tick()
     with pytest.raises(ValueError, match="saved research"):
         ws.test_episode.retry_writing(key)
+
+
+def test_invalid_numbered_review_retains_test_preview_but_prevents_adoption(tmp_path):
+    from app.editorial_workflow import Stage, fingerprint
+    from app.editorial_local_writer import SCRIPT_RESPONSE_SCHEMA
+
+    ws = prepared(tmp_path)
+
+    class BadReviewer(Writer):
+        def __call__(self, prompt):
+            if prompt.startswith("Audit"):
+                return json.dumps({"findings":[{"quote":"Invented", "reason":"Check", "severity":"blocking"}]})
+            return super().__call__(prompt)
+
+    ws.test_episode.writer = BadReviewer()
+    old = ws.test_episode.enqueue("", 5)
+    assert ws.test_episode.tick()
+    original = ws.test_episode.records()[0]
+    assert original["status"] == "failed" and original["research"]
+
+    class InvalidStructuredReviewer(Writer):
+        reviews = 0
+        def structured(self, prompt, schema):
+            if schema == SCRIPT_RESPONSE_SCHEMA:
+                assert not prompt.startswith("Revise"), "Unvalidated findings cannot trigger a rewrite"
+                return super().__call__(prompt)
+            self.reviews += 1
+            return json.dumps({"findings":[{"passage_id":"p1", "reason":"Claim conflict",
+                "severity":"blocking", "kind":"contradiction", "evidence_ref":"e999"}]})
+
+    writer = InvalidStructuredReviewer()
+    ws.test_episode.writer = writer
+    new = ws.test_episode.retry_writing(old)
+    assert ws.test_episode.tick()
+    job, prior = ws.test_episode.records()[:2]
+    assert job["id"] == new and job["status"] == "completed"
+    assert prior == original and job["research"] == original["research"]
+    assert writer.reviews == 2
+    assert not ws.store.list()
+    package = json.loads(job["result"])
+    assert package["review"] == "attention"
+    assert package["passes"][-1]["digest"] == fingerprint(package["script"])
+    assert any(f["severity"] == "blocking" for f in package["passes"][-1]["findings"])
+    assert "Verification incomplete after two attempts" in ws.page()
+
+    key = ws.test_episode.handoff(new, ws.store)
+    _, state, _ = ws.store.get(key)
+    ws.store.approve(key, Stage.RESEARCH, state.current(Stage.RESEARCH), "human", 1)
+    with pytest.raises(ValueError, match="No matching reviewed test script"):
+        ws.test_episode.adopt_script(key, ws.store, 2, fingerprint(package["script"]))
+    assert ws.store.get(key)[1].current(Stage.SCRIPT) is None

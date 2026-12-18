@@ -2,6 +2,8 @@
 import json
 import logging
 import re
+from collections.abc import Iterator
+from copy import deepcopy
 from app.editorial_workflow import Stage, fingerprint
 from app.editorial_local_writer import (load_policy, MAX_RESPONSE, request_structured,
                                         SCRIPT_RESPONSE_SCHEMA, FINDINGS_RESPONSE_SCHEMA)
@@ -19,43 +21,65 @@ PASSAGE_FINDINGS_SCHEMA = {
     "type": "object", "required": ["findings"],
     "properties": {"findings": {"type": "array", "items": {
         "type": "object", "required": ["passage_id", "reason", "severity", "kind",
-                                       "evidence_ref", "evidence_quote"],
+                                       "evidence_ref"],
         "properties": {"passage_id": {"type": "string", "minLength": 1},
                        "reason": {"type": "string", "minLength": 1},
                        "severity": {"type": "string", "enum": ["blocking", "advisory"]},
                        "kind": {"type": "string", "enum": list(FINDING_KINDS)},
-                       "evidence_ref": {"type": "string"},
-                       "evidence_quote": {"type": "string"}},
+                       "evidence_ref": {"type": "string"}},
         "additionalProperties": False,
     }}},
 }
+
+
+class InvalidVerificationResponse(ValueError):
+    """The reviewer exhausted its bounded validation retry, not a verified defect."""
+
+
+def bounded_passages(text: str, limit: int) -> Iterator[str]:
+    """Yield exact substrings, retaining sentence boundaries where practical."""
+    for segment in SENTENCE_BREAK.split(text):
+        for offset in range(0, len(segment), limit):
+            piece = segment[offset:offset+limit].strip()
+            if piece:
+                yield piece
 
 
 def script_passages(script):
     """Map short, exact script substrings to stable IDs for one review request."""
     passages = {}
     for field in ("transcript", "cold_open", "description"):
-        for segment in SENTENCE_BREAK.split(script.get(field, "")):
-            # Long unpunctuated passages still obey the existing quote size limit.
-            for offset in range(0, len(segment), 1800):
-                text = segment[offset:offset+1800].strip()
-                if text:
-                    passages[f"p{len(passages)+1}"] = {"field": field, "text": text}
+        for text in bounded_passages(script.get(field, ""), 1800):
+            passages[f"p{len(passages)+1}"] = {"field": field, "text": text}
     return passages
 
 
-def evidence_texts(research):
-    """Evidence references are scoped to this dossier, never outside sources."""
-    texts = {}
+def evidence_passages(research: dict) -> dict:
+    """Index exact evidence excerpts, using short request-local IDs."""
+    passages = {}
+
+    def add(ref, text):
+        for piece in bounded_passages(text, 500):
+            passages[f"e{len(passages)+1}"] = {"source": ref, "text": piece}
+
     for source in research.get("source_excerpts", []):
         if (isinstance(source, dict) and isinstance(source.get("id"), str)
                 and isinstance(source.get("excerpt"), str)):
-            texts["source:" + source["id"]] = source["excerpt"]
+            add("source:" + source["id"], source["excerpt"])
     for claim in research.get("claims", []):
         if (isinstance(claim, dict) and claim.get("status") == "supported"
                 and isinstance(claim.get("id"), str) and isinstance(claim.get("statement"), str)):
-            texts["claim:" + claim["id"]] = claim["statement"]
-    return texts
+            add("claim:" + claim["id"], claim["statement"])
+    return passages
+
+
+def review_schema(passages: dict, evidence: dict) -> dict:
+    """Let the structured decoder constrain IDs; still validate locally."""
+    schema = deepcopy(PASSAGE_FINDINGS_SCHEMA)
+    fields = schema["properties"]["findings"]["items"]["properties"]
+    fields["passage_id"]["enum"] = list(passages)
+    fields["evidence_ref"]["enum"] = ["", *evidence]
+    return schema
 
 
 def parse_findings(raw, script, passages=None, evidence=None):
@@ -76,21 +100,22 @@ def parse_findings(raw, script, passages=None, evidence=None):
                 raise ValueError("Unknown verification passage ID")
             kind = finding.get("kind")
             reason = finding.get("reason")
-            ref, quote = finding.get("evidence_ref"), finding.get("evidence_quote")
+            ref = finding.get("evidence_ref")
             if (kind not in FINDING_KINDS or finding.get("severity") not in ("blocking", "advisory")
                     or not isinstance(reason, str) or not reason.strip()
-                    or not isinstance(ref, str) or not isinstance(quote, str)):
+                    or not isinstance(ref, str)):
                 raise ValueError("Invalid verification finding classification")
             if kind == "contradiction":
-                # A script passage anchors the allegation, not the evidence for it.
-                source = (evidence or {}).get(ref, "")
+                # Python attaches the exact text; the model only selects its ID.
+                source = (evidence or {}).get(ref)
+                if source is None:
+                    raise ValueError("Verification contradiction requires a supplied evidence passage ID")
+                quote = source["text"]
                 normalized = " ".join(quote.split())
-                if not normalized or len(quote) > 500 or normalized not in " ".join(source.split()):
-                    raise ValueError("Verification contradiction requires an exact supplied evidence quote")
                 if normalized in " ".join(passage["text"].split()):
-                    raise ValueError("Verification contradiction quotes text already present in the passage; provide conflicting context")
-                reason += f" [Evidence {ref}: {quote}]"
-            elif ref or quote:
+                    raise ValueError("Verification contradiction quotes text already present in the passage; select conflicting context")
+                reason += f" [Evidence {ref} ({source['source']}): {quote}]"
+            elif ref:
                 raise ValueError("Unexpected verification evidence for non-contradiction finding")
             # A factual or required policy concern cannot waive itself by being labelled advisory.
             # Optional style suggestions are not factual corrections.
@@ -132,24 +157,32 @@ def review_script(research, script, writer, *, preview=False):
         raise ValueError("No script passages to review")
     metadata = {k:v for k,v in script.items() if k not in ("transcript","cold_open","description")}
     policy = load_policy()
-    data = json.dumps({"research":research,"script_metadata":metadata,
-                       "passages":passages,"policy":policy},ensure_ascii=False)
+    evidence = evidence_passages(research)
+    # Keep dossier metadata and all claims, but send source text once as numbered evidence.
+    review_research = dict(research)
+    if "source_excerpts" in review_research:
+        review_research["source_excerpts"] = [
+            {k:v for k,v in source.items() if k != "excerpt"}
+            for source in research["source_excerpts"] if isinstance(source, dict)
+        ]
+    data = json.dumps({"research":review_research,"script_metadata":metadata,
+                       "passages":passages,"evidence":evidence,"policy":policy},ensure_ascii=False)
     rules = (
         "Review every numbered passage in order, including cold open and description. "
         "Return JSON findings with passage_id (an existing key from passages, such as p1), "
-        "a non-empty specific reason, kind, severity, evidence_ref and evidence_quote. "
+        "a non-empty specific reason, kind, severity and evidence_ref. "
         "A contradiction must identify an actual incompatible statement in the supplied evidence; "
-        "use evidence_ref 'source:<id>' from source_excerpts or 'claim:<id>' from a supported claim, "
-        "and copy an exact evidence_quote of at most 500 characters. Equivalent numerical expressions "
-        "are not contradictions; distinguish a rounded figure from an incorrect figure. Quote enough "
-        "conflicting context to establish the difference; a quote merely repeated verbatim in the "
-        "script passage does not establish a contradiction. "
+        "select its existing short evidence_ref from the numbered evidence map (such as e1). "
+        "The application supplies the exact evidence text; do not copy evidence quotations into the response. "
+        "Equivalent numerical expressions are not contradictions; distinguish a rounded figure from an "
+        "incorrect figure. Select conflicting context; evidence merely repeated verbatim in the script "
+        "passage does not establish a contradiction. "
         "For an unsupported factual assertion use kind 'unsupported' and identify what lacks support; "
         "do not invent a replacement fact. For actual required editorial defects (attribution, uncertainty, "
         "neutrality, repeated CTA, missing early humorous CTA, invented branding or missing constructive close) "
         "use kind 'policy'. Factual, attribution and required policy concerns are blocking. "
         "Use kind 'style' and severity 'advisory' only for optional, non-factual prose preferences; "
-        "omit minor suggestions. For all non-contradiction findings return empty evidence_ref and evidence_quote. "
+        "omit minor suggestions. For all non-contradiction findings return empty evidence_ref. "
         "A standalone cold open and description are different fields; do not count them as repeats "
         "just because they restate the same story. The description is a summary, not spoken narration. "
         "Software independently checks word count, cold-open length, verbatim repetition and web addresses; "
@@ -159,18 +192,21 @@ def review_script(research, script, writer, *, preview=False):
         "Never invent a passage ID. "
     )
     prefix = instruction + rules + ending
-    evidence = evidence_texts(research)
-    raw = structured(prefix + "INPUT JSON:\n" + data, PASSAGE_FINDINGS_SCHEMA)
+    schema = review_schema(passages, evidence)
+    raw = structured(prefix + "INPUT JSON:\n" + data, schema)
     try:
         findings = parse_findings(raw, script, passages, evidence)
-    except ValueError:
+    except ValueError as exc:
         logging.getLogger(__name__).warning(
             "Invalid structured verification response; retrying once with original passages")
-        raw = structured(prefix + "The previous response was invalid. Check every passage ID, reason, "
-                         "classification, severity and exact evidence reference and quote before returning a complete fresh review. "
+        raw = structured(prefix + f"The previous response was invalid: {exc}. Check every passage ID, reason, "
+                         "classification, severity and evidence ID before returning a complete fresh review. "
                          "Do not discard legitimate findings merely to pass validation.\n"
-                         "INPUT JSON:\n" + data, PASSAGE_FINDINGS_SCHEMA)
-        findings = parse_findings(raw, script, passages, evidence)
+                         "INPUT JSON:\n" + data, schema)
+        try:
+            findings = parse_findings(raw, script, passages, evidence)
+        except ValueError as invalid:
+            raise InvalidVerificationResponse(str(invalid)) from invalid
     return findings + quality_findings(script, policy)
 
 
@@ -220,7 +256,19 @@ def review_and_correct(research, script, writer, corrections=MAX_CORRECTIONS, *,
     policy = load_policy()
     for attempt in range(corrections + 1):
         if not reports or reports[-1]["digest"] != fingerprint(script):
-            findings = review_script(research, script, writer, preview=preview)
+            try:
+                findings = review_script(research, script, writer, preview=preview)
+            except InvalidVerificationResponse as exc:
+                if not preview:
+                    raise
+                # The draft is useful for diagnosis, not approval or another rewrite.
+                anchor = next(iter(script_passages(script).values()))["text"]
+                findings = [{"quote": anchor, "severity": "blocking",
+                             "reason": f"Verification incomplete after two attempts: {exc}. "
+                                       "Draft retained for inspection; do not adopt or render."}]
+                reports.append({"digest": fingerprint(script),
+                                "findings": findings + quality_findings(script, policy)})
+                break
             reports.append({"digest": fingerprint(script), "findings": findings})
         blockers = [f for f in reports[-1]["findings"] if f["severity"] == "blocking"]
         if not blockers or attempt == corrections:

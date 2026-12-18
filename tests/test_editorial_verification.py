@@ -7,7 +7,7 @@ from app.editorial_workflow import Stage
 
 def finding(**overrides):
     return {"passage_id":"p1","reason":"Check number","severity":"blocking",
-            "kind":"unsupported","evidence_ref":"","evidence_quote":"", **overrides}
+            "kind":"unsupported","evidence_ref":"", **overrides}
 
 
 def test_ungrounded_finding():
@@ -48,15 +48,15 @@ def test_correction_limit(tmp_path):
 
 
 def test_structured_review_maps_exact_passages_and_retries():
-    from app.editorial_verification import PASSAGE_FINDINGS_SCHEMA
+    from app.editorial_verification import review_schema
     script = {"transcript":"An exact number: 83.3 million. Second sentence.",
               "cold_open":"Welcome.", "description":"Summary."}
     class Writer:
         calls = 0
         def structured(self, prompt, schema):
             self.calls += 1
-            assert schema == PASSAGE_FINDINGS_SCHEMA
             data = json.loads(prompt.split("INPUT JSON:\n",1)[1])
+            assert schema == review_schema(data["passages"], data["evidence"])
             assert data["passages"]["p1"]["text"] == "An exact number: 83.3 million."
             if self.calls == 2:
                 assert "previous response was invalid" in prompt
@@ -112,38 +112,39 @@ RESEARCH = {
 }
 
 
-@pytest.mark.parametrize("ref, quote", [
-    ("source:s", "83.3 million units"),
-    ("claim:c", "83.3 million units"),
+@pytest.mark.parametrize("ref, source, quote", [
+    ("e1", "source:s", "The reported quantity was 83.3 million units."),
+    ("e2", "claim:c", "There were 83.3 million units."),
 ])
-def test_contradiction_must_anchor_both_script_and_evidence(ref, quote):
+def test_contradiction_must_anchor_both_script_and_evidence(ref, source, quote):
     class Writer:
         def structured(self, prompt, schema):
             assert "Equivalent numerical expressions are not contradictions" in prompt
             assert "description is a summary, not spoken narration" in prompt
             assert "Software independently checks word count" in prompt
+            data = json.loads(prompt.split("INPUT JSON:\n",1)[1])
+            assert data["evidence"][ref] == {"source": source, "text": quote}
+            assert "excerpt" not in data["research"]["source_excerpts"][0]
+            fields = schema["properties"]["findings"]["items"]["properties"]
+            assert fields["evidence_ref"]["enum"] == ["", "e1", "e2"]
+            assert "evidence_quote" not in fields
             return json.dumps({"findings":[finding(kind="contradiction", severity="advisory",
-                evidence_ref=ref, evidence_quote=quote)]})
+                evidence_ref=ref)]})
     result = review_script(RESEARCH, {"transcript":"There were 90 million units."}, Writer())
     assert result == [{"quote":"There were 90 million units.",
-                       "reason":f"Check number [Evidence {ref}: {quote}]", "severity":"blocking"}]
+                       "reason":f"Check number [Evidence {ref} ({source}): {quote}]", "severity":"blocking"}]
 
 
-@pytest.mark.parametrize("ref, quote", [
-    ("source:s", "5.6 million"),
-    ("source:missing", "83.3 million units"),
-    ("claim:u", "90 million units"),
-    ("source:s", ""),
-])
-def test_unsubstantiated_contradiction_fails_closed(ref, quote):
+@pytest.mark.parametrize("ref", ["source:s", "e999", "e3", ""])
+def test_unsubstantiated_contradiction_fails_closed(ref):
     class Writer:
         calls = 0
         def structured(self, prompt, schema):
             self.calls += 1
             return json.dumps({"findings":[finding(kind="contradiction",
-                evidence_ref=ref, evidence_quote=quote)]})
+                evidence_ref=ref)]})
     writer = Writer()
-    with pytest.raises(ValueError, match="exact supplied evidence"):
+    with pytest.raises(ValueError, match="supplied evidence passage ID"):
         review_script(RESEARCH, {"transcript":"There were 90 million units."}, writer)
     assert writer.calls == 2
 
@@ -154,7 +155,7 @@ def test_identical_evidence_phrase_cannot_be_used_as_a_contradiction():
         def structured(self, prompt, schema):
             self.calls += 1
             return json.dumps({"findings":[finding(kind="contradiction",
-                evidence_ref="source:s", evidence_quote="83.3 million units")]})
+                evidence_ref="e2")]})
     writer = Writer()
     with pytest.raises(ValueError, match="already present"):
         review_script(RESEARCH, {"transcript":"There were 83.3 million units."}, writer)
@@ -179,7 +180,7 @@ def test_optional_style_is_advisory_but_only_blockers_drive_correction():
             results = [finding(kind="style", severity="advisory", reason="Optional smoother transition")]
             if not self.corrected:
                 results.append(finding(kind="contradiction", severity="advisory",
-                    evidence_ref="source:s", evidence_quote="83.3 million units"))
+                    evidence_ref="e1"))
             return json.dumps({"findings":results})
     writer = Writer()
     result, reports = review_and_correct(RESEARCH, script, writer, preview=True)
@@ -213,3 +214,44 @@ def test_reject_shorter_out_of_range_corrections_without_losing_reviewed_draft()
     assert result == initial
     assert reports[-1]["digest"] == fingerprint(initial)
     assert any(f["severity"] == "blocking" for f in reports[-1]["findings"])
+
+
+def test_numbered_evidence_retains_exact_source_text_and_excludes_uncertain_claims():
+    from app.editorial_verification import evidence_passages
+    original = {"source_excerpts":[{"id":"s","excerpt":"First sentence. Next sentence. " + "x"*1200}],
+                "claims": RESEARCH["claims"]}
+    saved = json.dumps(original)
+    evidence = evidence_passages(original)
+    assert list(evidence) == [f"e{n}" for n in range(1, 7)]
+    for entry in evidence.values():
+        assert 0 < len(entry["text"]) <= 500
+        if entry["source"] == "source:s":
+            assert entry["text"] in original["source_excerpts"][0]["excerpt"]
+        else:
+            assert entry["source"] == "claim:c"
+            assert entry["text"] == RESEARCH["claims"][0]["statement"]
+    assert json.dumps(original) == saved
+
+
+def test_persistently_invalid_structured_preview_is_retained_but_blocked():
+    from app.editorial_verification import review_and_correct, InvalidVerificationResponse
+    from app.editorial_local_writer import SCRIPT_RESPONSE_SCHEMA
+    from app.editorial_workflow import fingerprint
+    script = {"transcript":"There were 90 million units.", "cold_open":"Welcome.",
+              "description":"Report.", "image_prompt":"Blueprint", "target_minutes":5}
+    class Writer:
+        calls = 0
+        def structured(self, prompt, schema):
+            assert schema != SCRIPT_RESPONSE_SCHEMA, "Invalid review must never drive a rewrite"
+            self.calls += 1
+            return json.dumps({"findings":[finding(kind="contradiction", evidence_ref="e999")]})
+    writer = Writer()
+    result, reports = review_and_correct(RESEARCH, script, writer, preview=True)
+    assert result == script
+    assert writer.calls == 2
+    assert reports[-1]["digest"] == fingerprint(script)
+    assert reports[-1]["findings"][0]["severity"] == "blocking"
+    assert "Verification incomplete after two attempts" in reports[-1]["findings"][0]["reason"]
+    assert any("Spoken word count" in f["reason"] for f in reports[-1]["findings"])
+    with pytest.raises(InvalidVerificationResponse):
+        review_and_correct(RESEARCH, script, Writer(), preview=False)

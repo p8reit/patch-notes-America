@@ -34,7 +34,7 @@ def test_structured_advisory_is_not_a_waiver():
         def structured(self, prompt, schema):
             return json.dumps({"findings":[{"passage_id":"p1","reason":"Unsupported inference",
                                            "severity":"advisory","kind":"unsupported",
-                                           "evidence_ref":"","evidence_quote":""}]})
+                                           "evidence_ref":""}]})
     result = review_script({}, {"transcript":"A specific sentence."}, Writer())
     assert result == [{"quote":"A specific sentence.", "reason":"Unsupported inference","severity":"blocking"}]
 

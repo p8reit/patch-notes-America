@@ -6,11 +6,16 @@ issues. Up to two correction attempts are made in memory; a final changed
 script is saved as a new unapproved revision, with a correction marker.
 For structured local reviews, script passages are separated by field and
 preserve common initials and titles. Numeric or other factual contradictions
-must identify a supplied source excerpt or supported dossier claim and quote
-its text. A malformed or ungrounded contradiction is retried once and then
-fails closed; this provenance check does not establish that the model's
-interpretation of a genuine quote is correct. Unsupported factual claims and
-required editorial-policy defects block even if the model labels them advisory;
+must select a numbered passage from supplied source excerpts or supported
+dossier claims. The application constrains the model's passage IDs and attaches
+the exact evidence text itself; the model does not transcribe an evidence quote.
+An unknown or ungrounded ID is retried once and then fails closed. If a structured
+review remains invalid after both attempts, a non-production preview retains
+the current draft with a blocking incomplete-verification finding and attention
+status, without a rewrite or script-adoption eligibility. Ordinary editorial
+verification failures remain retryable. This provenance check does not establish
+that the model's interpretation of a genuine quote is correct. Unsupported
+factual claims and required editorial-policy defects block even if the model labels them advisory;
 only explicitly optional style suggestions may be advisory. Python checks
 spoken length, cold-open length, verbatim repetition and web addresses.
 The same bounded correction loop serves previews and editorial revisions:
