@@ -21,6 +21,15 @@ that the model's interpretation of a genuine quote is correct. Unsupported
 factual claims and required editorial-policy defects block even if the model labels them advisory;
 only explicitly optional style suggestions may be advisory. Python checks
 spoken length, cold-open length, verbatim repetition and web addresses.
+Structured reviews also check for explicit years absent from all supplied
+source excerpt text and supported claim statements, when source excerpts are
+available. Publication/retrieval metadata and uncertain claims do not establish
+date support. This conservative presence check does not establish correct
+attribution or chronological relationships, and is not a general date parser.
+The review prompt requires distinguishing rounded from precise figures,
+equivalent chronological statements, separate proceedings and adjacent context,
+including explicit attribution. Corrections must check the cited evidence rather
+than blindly implement findings. No factual finding is automatically downgraded.
 For structured previews, a deterministic duration check triggers an early model
 repair if the initial draft is outside the allowed range. It gives the writer the
 actual count, target range and approximate net word adjustment, spends one of the
@@ -47,6 +56,14 @@ only blockers are sent for repair, the exact acceptable word range is supplied,
 and a correction that moves farther outside that range is rejected before
 re-review. A rejected correction consumes an attempt and is logged, while the
 last reviewed draft and its digest remain intact.
+A completed one-shot test marked attention can explicitly **Re-review and
+correct saved draft**. A new test record binds the original research digest,
+script digest and selected reviewer, and revalidates them when running. It
+starts with a fresh audit of the exact retained draft rather than regenerating
+research or initial narration, then has at most two correction attempts. Its
+earlier test record and review passes remain unchanged. A model switch or
+mismatched input fingerprint before execution fails the retry. Incomplete or
+blocking reviews remain ineligible for script adoption.
 Already corrected scripts receive review only on later runs. Reports persist
 in verification.sqlite3, keyed by episode and script revision, with final
 digest and model metadata. A crash before persistence can repeat review but

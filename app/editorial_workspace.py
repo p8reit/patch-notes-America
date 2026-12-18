@@ -113,6 +113,11 @@ class Workspace:
                 h.append(form(self.token, "handoff_test", hidden("job", job["id"]) +
                               '<button>Open research in editorial review</button>'))
                 h.append('<p>Imports research only. The preview remains separate; normal script and release approvals still apply.</p>')
+                if (self.writer is not None and job["result"]
+                        and json.loads(job["result"]).get("review") == "attention"):
+                    h.append(form(self.token, "retry_test_review", hidden("job", job["id"]) +
+                                  '<button>Re-review and correct saved draft</button>'))
+                    h.append('<p>Uses this exact saved draft and research in a new test. No new discovery, initial writing or approvals.</p>')
             if (self.writer is not None and job["status"] in ("failed", "interrupted")
                     and job["research"] and not job["result"]):
                 h.append(form(self.token, "retry_test_writing", hidden("job", job["id"]) +
@@ -421,6 +426,9 @@ class Workspace:
         if action == "handoff_test":
             key = self.test_episode.handoff(fields["job"], self.store)
             return key, "Test research ready for human editorial review."
+        if action == "retry_test_review":
+            self.test_episode.retry_review(fields["job"])
+            return "", "Test review queued from saved draft and research."
         if action == "retry_test_writing":
             self.test_episode.retry_writing(fields["job"])
             return "", "Test writing queued from saved research."

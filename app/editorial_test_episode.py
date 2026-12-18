@@ -16,6 +16,7 @@ from app.editorial_story_candidates import related_pairs, check_related_evidence
 from app.editorial_local_writer import load_policy
 from app.editorial_research_prompt import research_prompt, request_research, parse_research_response
 from app.editorial_preview import build_preview
+from app.editorial_verification import review_and_correct
 from app.editorial_workflow import Stage, fingerprint
 from app.editorial_research import validate_dossier
 from app.editorial_store import Conflict
@@ -164,6 +165,85 @@ class TestEpisodeWorker:
                           row["research"], json.dumps(diagnostics, ensure_ascii=False)))
         return new
 
+    @staticmethod
+    def review_retry_input(row: sqlite3.Row | None) -> tuple[dict, dict]:
+        """Validate the exact unapproved draft and its bound research."""
+        if (row is None or row["status"] != "completed" or not row["research"]
+                or not row["title"] or not row["result"]):
+            raise ValueError("Only a completed test with a saved draft can retry review")
+        research = validate_dossier(json.loads(row["research"]))
+        digest = fingerprint(research)
+        sources = research.get("source_excerpts", [])
+        research_prompt({"title": row["title"]}, sources, load_policy())
+        parse_research_response(row["research"], sources)
+        if len({urlsplit(s["url"]).hostname for s in sources}) < 2:
+            raise ValueError("Retry requires two saved source hostnames")
+        package = json.loads(row["result"])
+        if not isinstance(package, dict) or package.get("research_digest") != digest:
+            raise ValueError("Saved review research digest does not match")
+        script = package.get("script")
+        passes = package.get("passes")
+        if (package.get("review") != "attention" or not isinstance(script, dict)
+                or not isinstance(passes, list) or not passes
+                or not isinstance(passes[-1], dict)
+                or passes[-1].get("digest") != fingerprint(script)):
+            raise ValueError("Review retry requires an exact attention draft")
+        findings = passes[-1].get("findings")
+        if (not isinstance(findings, list)
+                or any(not isinstance(f, dict) or f.get("severity") not in ("blocking", "advisory")
+                       for f in findings)
+                or not any(f["severity"] == "blocking" for f in findings)):
+            raise ValueError("Review retry requires unresolved blocking findings")
+        generation = script.get("generation")
+        if (not isinstance(generation, dict) or generation.get("research_digest") != digest
+                or script.get("target_minutes") != row["minutes"]
+                or any(not isinstance(script.get(k), str) or not script[k].strip()
+                       for k in ("transcript", "cold_open", "description", "image_prompt"))
+                or len(script["image_prompt"]) > 2000):
+            raise ValueError("Saved draft is not bound to the original research and target")
+        return research, script
+
+    def retry_review(self, key: str) -> str:
+        """Queue a separate bounded re-review of a saved attention draft."""
+        if self.writer is None:
+            raise ValueError("Configure a local model first")
+        with closing(self.connect()) as conn, conn:
+            conn.execute("BEGIN IMMEDIATE")
+            if conn.execute("SELECT 1 FROM test_episode WHERE status IN ('queued','discovering','collecting','researching','writing')").fetchone():
+                raise ValueError("A test episode is already queued or running")
+            row = conn.execute("SELECT * FROM test_episode WHERE id=?", (key,)).fetchone()
+            research, script = self.review_retry_input(row)
+            diagnostics = json.loads(row["diagnostics"])
+            diagnostics.append({"kind": "review_retry", "from_job": key,
+                                "research_digest": fingerprint(research),
+                                "script_digest": fingerprint(script),
+                                "review_model": self.writer.model})
+            new = uuid4().hex
+            conn.execute("INSERT INTO test_episode VALUES (?,?,?,?,'queued','',?,?,NULL,?)",
+                         (new, row["direction"], row["minutes"], row["feeds"], row["title"],
+                          row["research"], json.dumps(diagnostics, ensure_ascii=False)))
+        return new
+
+    def complete_review_retry(self, job: dict, marker: dict) -> None:
+        if self.stop.is_set():
+            raise InterruptedError("Test episode stopped")
+        with closing(self.connect()) as conn:
+            row = conn.execute("SELECT * FROM test_episode WHERE id=?", (marker["from_job"],)).fetchone()
+        research, script = self.review_retry_input(row)
+        digest = fingerprint(research)
+        if (row["research"] != job["research"] or row["title"] != job["title"]
+                or row["minutes"] != job["minutes"] or digest != marker["research_digest"]
+                or fingerprint(script) != marker["script_digest"]
+                or self.writer.model != marker["review_model"]):
+            raise ValueError("Saved draft, research, target or reviewer changed before retry")
+        script, reports = review_and_correct(research, script, self.writer, preview=True)
+        if self.stop.is_set():
+            raise InterruptedError("Test episode stopped")
+        package = {"research_digest": digest, "script": script, "passes": reports,
+                   "review": "attention" if any(f["severity"] == "blocking"
+                                                for f in reports[-1]["findings"]) else "reviewed"}
+        self.update(job["id"], "completed", result=json.dumps(package, ensure_ascii=False))
+
     def update(self, key, status, detail="", **fields):
         # Column names are internal constants, never request parameters.
         allowed = {"title", "research", "result", "diagnostics"}
@@ -193,8 +273,11 @@ class TestEpisodeWorker:
         try:
             if job["research"]:
                 diagnostics = json.loads(job["diagnostics"])
-                research = validate_dossier(json.loads(job["research"]))
-                self.complete_preview(key, job["title"], research, job["minutes"])
+                if diagnostics and diagnostics[-1].get("kind") == "review_retry":
+                    self.complete_review_retry(job, diagnostics[-1])
+                else:
+                    research = validate_dossier(json.loads(job["research"]))
+                    self.complete_preview(key, job["title"], research, job["minutes"])
                 return True
             now = datetime.now(timezone.utc)
             found = discover(json.loads(job["feeds"]), self.discovery.fetch, now=now)

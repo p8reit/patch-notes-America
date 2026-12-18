@@ -328,3 +328,48 @@ def test_persistently_invalid_structured_preview_is_retained_but_blocked():
     assert any("Spoken word count" in f["reason"] for f in reports[-1]["findings"])
     with pytest.raises(InvalidVerificationResponse):
         review_and_correct(RESEARCH, script, Writer(), preview=False)
+
+
+def test_explicit_year_presence_uses_evidence_not_metadata_or_uncertain_claims():
+    from app.editorial_verification import evidence_year_findings
+
+    research = {
+        "source_excerpts": [{"id": "s", "excerpt": "The ruling was issued in 2024.",
+                             "retrieved_on": "2026-12-18"}],
+        "claims": [{"id": "c", "status": "supported", "statement": "The report was released in 2023."},
+                   {"id": "u", "status": "uncertain", "statement": "It was a 1978 law."}],
+    }
+    script = {
+        "transcript": ("The 1978 law was amended. The 2024 ruling followed. "
+                       "A report came in 2023. The dispute resurfaced in 2026. "
+                       "There were 1900 units. They invested in 2000 devices."),
+        "cold_open": "The 1978 law matters.",
+        "description": "The 2024 ruling.",
+    }
+    findings = evidence_year_findings(research, script)
+    assert [f["quote"] for f in findings] == [
+        "The 1978 law was amended.", "The dispute resurfaced in 2026."]
+    assert all(f["severity"] == "blocking" for f in findings)
+    assert evidence_year_findings({"claims": research["claims"]}, script) == []
+
+
+@pytest.mark.parametrize("truncated", [False, True])
+def test_absent_explicit_year_blocks_even_if_model_omits_it(truncated):
+    from app.editorial_verification import review_and_correct
+    from app.editorial_local_writer import parse_model_response
+
+    class Writer:
+        def structured(self, prompt, schema):
+            assert "Check the entire surrounding passage sequence" in prompt
+            assert "Do not conflate separate proceedings" in prompt
+            assert "the chronology agrees" in prompt
+            assert "a more precise figure is supported if it appears" in prompt
+            if truncated:
+                return parse_model_response(json.dumps({"done": True, "done_reason": "length"}))
+            return '{"findings":[]}'
+
+    script = {"transcript": "The 1978 law was relevant."}
+    draft, passes = review_and_correct(RESEARCH, script, Writer(), corrections=0, preview=True)
+    assert draft == script
+    assert any(f["severity"] == "blocking" and "Explicit year 1978" in f["reason"]
+               for f in passes[-1]["findings"])

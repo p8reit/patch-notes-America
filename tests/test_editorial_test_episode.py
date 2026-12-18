@@ -319,3 +319,149 @@ def test_invalid_numbered_review_retains_test_preview_but_prevents_adoption(tmp_
     with pytest.raises(ValueError, match="No matching reviewed test script"):
         ws.test_episode.adopt_script(key, ws.store, 2, fingerprint(package["script"]))
     assert ws.store.get(key)[1].current(Stage.SCRIPT) is None
+
+
+def saved_attention_draft(ws):
+    from app.editorial_workflow import fingerprint
+
+    key = ws.test_episode.enqueue("", 5)
+    assert ws.test_episode.tick()
+    original = ws.test_episode.records()[0]
+    package = json.loads(original["result"])
+    script = package["script"]
+    script["transcript"] = "Unsupported detail. " + " ".join(f"word{i}" for i in range(697))
+    script.update(word_count=700, estimated_runtime_minutes=5.0)
+    package["review"] = "attention"
+    package["passes"] = [{"digest": fingerprint(script), "findings": [{
+        "quote": "Unsupported detail.", "reason": "Unsupported.", "severity": "blocking"}]}]
+    ws.test_episode.update(key, "completed", result=json.dumps(package))
+    return ws.test_episode.records()[0], package
+
+
+def test_retry_review_preserves_original_and_skips_initial_writing(tmp_path):
+    from app.editorial_workflow import Stage, fingerprint
+    from app.editorial_local_writer import SCRIPT_RESPONSE_SCHEMA
+
+    ws = prepared(tmp_path)
+    original, package = saved_attention_draft(ws)
+    script = package["script"]
+    assert "Re-review and correct saved draft" in ws.page()
+
+    class Reviewer:
+        model = "review-model"
+        calls = []
+        def structured(self, prompt, schema):
+            self.calls.append(prompt)
+            data = json.loads(prompt.split("INPUT JSON:\n", 1)[1])
+            if schema == SCRIPT_RESPONSE_SCHEMA:
+                assert prompt.startswith("Revise")
+                assert data["script"] == script
+                return json.dumps({**{k: script[k] for k in ("cold_open", "description", "image_prompt")},
+                                   "transcript": script["transcript"].replace("Unsupported", "Supported")})
+            assert prompt.startswith("Audit")
+            if len(self.calls) == 1:
+                assert data["passages"]["p1"]["text"] == "Unsupported detail."
+                return json.dumps({"findings": [{"passage_id": "p1", "kind": "unsupported",
+                    "severity": "blocking", "reason": "Unsupported.", "evidence_ref": ""}]})
+            assert data["passages"]["p1"]["text"] == "Supported detail."
+            return '{"findings":[]}'
+
+    writer = Reviewer()
+    ws.test_episode.writer = writer
+    def forbidden(*args, **kwargs):
+        pytest.fail("Review retry must not discover, collect or generate an initial draft")
+    ws.discovery.fetch = ws.test_episode.collect = forbidden
+    ws.test_episode.complete_preview = forbidden
+    fields = {"token": ws.token, "action": "retry_test_review", "job": original["id"]}
+    ws.apply(fields)
+    with pytest.raises(ValueError, match="already"):
+        ws.apply(fields)
+    assert ws.test_episode.tick()
+    job, previous = ws.test_episode.records()[:2]
+    assert job["status"] == "completed", job["detail"]
+    assert previous == original
+    assert job["id"] != original["id"] and job["research"] == original["research"]
+    marker = json.loads(job["diagnostics"])[-1]
+    assert marker == {"kind": "review_retry", "from_job": original["id"],
+                      "research_digest": package["research_digest"], "script_digest": fingerprint(script),
+                      "review_model": writer.model}
+    assert len(writer.calls) == 3
+    new = json.loads(job["result"])
+    assert new["review"] == "reviewed"
+    assert new["passes"][0]["digest"] == fingerprint(script)
+    assert new["passes"][-1]["digest"] == fingerprint(new["script"])
+    assert new["script"]["generation"] == script["generation"]
+    assert not ws.store.list()
+    # Even a reviewed retry must be explicitly adopted after research approval.
+    key = ws.test_episode.handoff(job["id"], ws.store)
+    with pytest.raises(ValueError, match="Approve"):
+        ws.test_episode.adopt_script(key, ws.store, 1, fingerprint(new["script"]))
+    assert ws.store.get(key)[1].current(Stage.SCRIPT) is None
+    with pytest.raises(ValueError, match="attention draft"):
+        ws.test_episode.retry_review(job["id"])
+
+
+@pytest.mark.parametrize("change", ["research_digest", "script_digest", "model"])
+def test_review_retry_fails_if_saved_input_changes(tmp_path, change):
+    from app.editorial_workflow import fingerprint
+
+    ws = prepared(tmp_path)
+    original, package = saved_attention_draft(ws)
+    new = ws.test_episode.retry_review(original["id"])
+    if change == "research_digest":
+        package["research_digest"] = "changed"
+    elif change == "script_digest":
+        package["script"]["transcript"] += " Changed."
+        package["passes"][-1]["digest"] = fingerprint(package["script"])
+    else:
+        ws.test_episode.writer.model = "different-model"
+    ws.test_episode.update(original["id"], "completed", result=json.dumps(package))
+    preserved = next(j for j in ws.test_episode.records() if j["id"] == original["id"])
+    assert ws.test_episode.tick()
+    job, prior = ws.test_episode.records()[:2]
+    assert job["id"] == new and job["status"] == "failed"
+    assert job["result"] is None and prior == preserved
+    assert "digest" in job["detail"] or "changed before retry" in job["detail"]
+
+
+def test_review_retry_rejects_mismatched_final_digest(tmp_path):
+    ws = prepared(tmp_path)
+    original, package = saved_attention_draft(ws)
+    package["passes"][-1]["digest"] = "wrong"
+    ws.test_episode.update(original["id"], "completed", result=json.dumps(package))
+    with pytest.raises(ValueError, match="exact attention draft"):
+        ws.test_episode.retry_review(original["id"])
+
+
+def test_review_retry_truncation_keeps_new_draft_blocked(tmp_path):
+    from app.editorial_workflow import Stage, fingerprint
+    from app.editorial_local_writer import parse_model_response
+
+    ws = prepared(tmp_path)
+    original, package = saved_attention_draft(ws)
+
+    class TruncatedReviewer:
+        model = "test"
+        calls = 0
+        def structured(self, prompt, schema):
+            self.calls += 1
+            assert prompt.startswith("Audit")
+            return parse_model_response(json.dumps({"done": True, "done_reason": "length",
+                                                     "eval_count": 8192}))
+
+    writer = TruncatedReviewer()
+    ws.test_episode.writer = writer
+    retry = ws.test_episode.retry_review(original["id"])
+    assert ws.test_episode.tick()
+    job, previous = ws.test_episode.records()[:2]
+    assert previous == original and job["id"] == retry and job["status"] == "completed"
+    new = json.loads(job["result"])
+    assert writer.calls == 1 and new["review"] == "attention"
+    assert new["script"] == package["script"]
+    assert new["passes"][-1]["digest"] == fingerprint(new["script"])
+    assert "Verification incomplete" in new["passes"][-1]["findings"][0]["reason"]
+    key = ws.test_episode.handoff(retry, ws.store)
+    _, state, _ = ws.store.get(key)
+    ws.store.approve(key, Stage.RESEARCH, state.current(Stage.RESEARCH), "human", 1)
+    with pytest.raises(ValueError, match="No matching reviewed test script"):
+        ws.test_episode.adopt_script(key, ws.store, 2, fingerprint(new["script"]))
