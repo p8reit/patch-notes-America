@@ -7,7 +7,7 @@ import pytest
 from app.editorial_local_writer import load_policy
 from app.editorial_preview import build_preview
 from app.editorial_workflow import fingerprint
-from scripts.editorial_benchmark import inspect_preview, inspect_saved, plan
+from scripts.editorial_benchmark import inspect_preview, inspect_saved, plan, target
 
 
 def _row(minutes):
@@ -21,7 +21,7 @@ def _row(minutes):
     def writer(prompt):
         if prompt.startswith("Audit"):
             return '{"findings":[]}'
-        words = minutes * policy["estimated_words_per_minute"]
+        words = target(minutes, policy)["target_words"]
         return json.dumps({"cold_open": "Welcome.", "description": "Report", "image_prompt": "Studio",
                            "transcript": " ".join(f"word{i}" for i in range(words - 1))})
 
@@ -69,3 +69,20 @@ def test_benchmark_holds_bad_previews(fault):
     row["result"] = json.dumps(package)
     with pytest.raises(ValueError):
         inspect_preview(row, 25, load_policy())
+
+
+def test_host_duration_overrides_global_rate(monkeypatch):
+    from scripts import editorial_benchmark as benchmark
+
+    def host_bounds(script, policy):
+        if script.get("host") == "Wade Mercer" and script.get("format") == "hotfix":
+            low, high = {5: (922, 978), 25: (4608, 4892)}[script["target_minutes"]]
+            return len((script["cold_open"] + " " + script["transcript"]).split()), low, high
+        return 0, 595, 805
+
+    monkeypatch.setattr(benchmark, "duration_bounds", host_bounds)
+    policy = dict(load_policy(), default_host="Wade Mercer", estimated_words_per_minute=140)
+    report = plan(policy)
+    assert report["wpm"] == 190
+    assert report["targets"][0] == {"minutes": 5, "target_words": 950, "range": [922, 978]}
+    assert report["targets"][1]["target_words"] == 4750

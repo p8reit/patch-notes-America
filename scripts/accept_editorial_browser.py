@@ -7,7 +7,7 @@ import subprocess
 import threading
 from types import SimpleNamespace
 
-from playwright.sync_api import expect, sync_playwright
+from playwright.sync_api import Error as PlaywrightError, expect, sync_playwright
 
 from app.editorial_audio_qa import digest
 from app.editorial_qa_worker import QAWorker
@@ -78,7 +78,15 @@ def test_editorial_release(tmp_path):
     ws.release = ReleaseManager(ws, output)
 
     with _serve(ws) as base, sync_playwright() as pw:
-        browser = pw.chromium.launch(executable_path=shutil.which("chromium"))
+        try:
+            browser = pw.chromium.launch(executable_path=shutil.which("chromium"))
+        except PlaywrightError as exc:
+            if "error while loading shared libraries" in str(exc):
+                raise RuntimeError(
+                    "Missing Chromium system libraries. In your active WSL virtual environment run "
+                    "python -m playwright install --with-deps chromium, then rerun the test."
+                ) from exc
+            raise
         page = browser.new_page()
         page.set_default_timeout(5000)
         url = base + "?episode=" + key

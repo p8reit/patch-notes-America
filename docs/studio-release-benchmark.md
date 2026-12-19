@@ -5,6 +5,14 @@ running image before interpreting any result. Use a separate test environment
 with the application requirements, pytest, Playwright, FFmpeg and FFprobe.
 The browser test uses Chromium on PATH or Playwright's installed Chromium.
 
+On Ubuntu or WSL, install the browser and its Linux system libraries from
+the active test virtual environment. The package installation can prompt for
+sudo. Downloading Chromium alone can leave libraries such as libnspr4.so missing.
+
+```bash
+python -m playwright install --with-deps chromium
+```
+
 ## Offline checks
 
 ```bash
@@ -20,9 +28,9 @@ digest, acknowledges a silence warning and approves an unpublished package.
 Replacing the test MP3 removes readiness. An edit invalidates approval from
 a second tab. These synthetic actions do not constitute human approval.
 
-The second command prints the checkout policy fingerprint, speech rate and
+The second command prints the checkout policy fingerprint, effective speech rate and
 inclusive target ranges. Compare these with the running Studio policy.
-Stop if they differ. Estimated minutes use the measured words including the
+Stop if they differ. The synthetic count and estimated pace use the midpoint of each host-specific Hotfix range, including overrides to the global rate. Estimated minutes use the measured words including the
 cold open once. Only a later authorized render can establish audio duration.
 
 ## Live preview protocol

@@ -12,15 +12,20 @@ from app.editorial_script_quality import duration_bounds, quality_findings
 from app.editorial_workflow import fingerprint
 
 
+def target(minutes, policy):
+    """Center the synthetic draft in the host's inclusive Hotfix word range."""
+    script = {"host": policy["default_host"], "format": "hotfix", "target_minutes": minutes,
+              "cold_open": "", "transcript": ""}
+    _, low, high = duration_bounds(script, policy)
+    return {"minutes": minutes, "target_words": (low + high) // 2, "range": [low, high]}
+
+
 def plan(policy):
-    """Use this checkout's duration logic, including its rounding rules."""
-    wpm = policy["estimated_words_per_minute"]
-    targets = []
-    for minutes in (5, 25):
-        _, low, high = duration_bounds({"target_minutes": minutes, "cold_open": "", "transcript": ""}, policy)
-        targets.append({"minutes": minutes, "target_words": minutes * wpm, "range": [low, high]})
-    return {"host": policy["default_host"], "wpm": wpm, "targets": targets,
-            "policy_digest": fingerprint(policy)}
+    """Derive the effective pace from Studio's host-specific duration checks."""
+    targets = [target(minutes, policy) for minutes in (5, 25)]
+    rates = [item["target_words"] / item["minutes"] for item in targets]
+    return {"host": policy["default_host"], "wpm": rates[0] if rates[0] == rates[1] else rates,
+            "targets": targets, "policy_digest": fingerprint(policy)}
 
 
 def inspect_preview(row, minutes, policy):
@@ -57,10 +62,15 @@ def inspect_preview(row, minutes, policy):
     opening = script["cold_open"].casefold().split()
     if script["transcript"].casefold().split()[:len(opening)] == opening:
         raise ValueError("Cold open repeated at the start of the transcript")
-    if words != script["word_count"] or not low <= words <= high or quality_findings(script, policy):
-        raise ValueError("Spoken count or deterministic quality check failed")
+    if words != script["word_count"]:
+        raise ValueError(f"Measured {words} spoken words but saved count is {script['word_count']}")
+    if not low <= words <= high:
+        raise ValueError(f"{script['host']} has {words} words, expected {low}–{high} for {minutes} minutes")
+    issues = quality_findings(script, policy)
+    if issues:
+        raise ValueError(f"Deterministic quality check failed: {issues[0]['reason']}")
     return {"job": row["id"], "minutes": minutes, "spoken_words": words,
-            "estimated_minutes": round(words / policy["estimated_words_per_minute"], 2),
+            "estimated_minutes": round(words * minutes / ((low + high) // 2), 2),
             "model": generation["model"], "research_digest": evidence,
             "script_digest": fingerprint(script), "passes": len(passes), "advisories": len(findings)}
 
