@@ -93,7 +93,7 @@ def _check_order(master, schedule, directory):
             cursor += frames + round(pause * RATE / 1000)
 
 
-async def _run(directory, words):
+async def _run(directory, words, restart=False):
     started = time.monotonic()
     script = _script(words)
     host = {"id": "a" * 32, "name": load_policy()["default_host"], "voice": "default", "tempo": 1}
@@ -105,12 +105,20 @@ async def _run(directory, words):
     schedule = _schedule(chunks, SECONDS)
     spoken = []
 
-    def provider(request):
+    checkpoints = sorted({len(chunks) * n // 4 for n in (1, 2, 3)} - {0}) if restart else []
+    reached = asyncio.Queue()
+    recovered = []
+    preserved = {}
+
+    async def provider(request):
         if request.url.path == main.CHATTERBOX_HEALTH_PATH:
             return httpx.Response(200, json={"ok": True, "synthesis_ready": True})
         index = len(spoken)
         if request.url.path != main.CHATTERBOX_TTS_PATH or json.loads(request.content)["input"] != expected[index]:
             raise ValueError(f"Unexpected provider call at chunk {index + 1}")
+        if index in checkpoints and index not in recovered:
+            reached.put_nowait(index)
+            await asyncio.Future()  # Simulated in-flight request cancelled by shutdown.
         spoken.append(expected[index])
         if index % 20 == 0:
             print(f"Simulating chunk {index + 1}/{len(expected)}", file=sys.stderr, flush=True)
@@ -128,6 +136,31 @@ async def _run(directory, words):
                 title="Simulated Hotfix", script=script, hosts_json=hosts, performance_json="",
                 image_prompt="", intro_lines=INTRO, intro_overlap=False, intro_music_volume=.25,
                 intro_track=None, saved_episode_id="", omit_saved_intro=True)
+            for checkpoint in checkpoints:
+                # Wake on early job failure too, instead of waiting for an unreachable checkpoint.
+                marker = asyncio.create_task(reached.get())
+                finished = asyncio.create_task(main.generation_queue.join())
+                try:
+                    done, _ = await asyncio.wait([marker, finished], timeout=1800,
+                                                 return_when=asyncio.FIRST_COMPLETED)
+                    if marker not in done or marker.result() != checkpoint:
+                        raise RuntimeError(f"Did not reach recovery checkpoint {checkpoint}")
+                finally:
+                    for task in (marker, finished):
+                        task.cancel()
+                    await asyncio.gather(marker, finished, return_exceptions=True)
+                await main.stop_generation_workers()
+                partial = await main.generation_job_status(queued["job_id"])
+                if partial["progress"] != {"complete": checkpoint, "total": len(chunks)}:
+                    raise ValueError("Incomplete persistent checkpoint")
+                for item in partial["chunks"][:checkpoint]:
+                    for field in ("output", "normalized_output"):
+                        path = output / queued["job_id"] / item[field]
+                        if path not in preserved:
+                            preserved[path] = digest(path)
+                recovered.append(checkpoint)
+                print(f"Restarting after {checkpoint} completed chunks", file=sys.stderr, flush=True)
+                await main.start_generation_workers()
             await asyncio.wait_for(main.generation_queue.join(), 1800)
             job = await main.generation_job_status(queued["job_id"])
         finally:
@@ -135,6 +168,10 @@ async def _run(directory, words):
     if job["status"] != "complete" or spoken != expected:
         raise ValueError(f"Render incomplete: {job.get('error')}")
     root = output / queued["job_id"]
+    if list(output.glob("*/job.json")) != [root / "job.json"]:
+        raise ValueError("Missing or duplicate episode job")
+    if any(digest(path) != expected_hash for path, expected_hash in preserved.items()):
+        raise ValueError("Recovery modified a completed WAV")
     master, = root.glob("*.mp3")
     original = digest(master)
     metadata = json.loads((root / "metadata.json").read_text())
@@ -154,6 +191,7 @@ async def _run(directory, words):
     if digest(master) != original:
         raise ValueError("Master changed during inspection")
     return {"simulated": True, "target_seconds": SECONDS, "sample_rate_hz": RATE, "words": words, "chunks": len(spoken), "markers_verified": len(schedule),
+            "restart_after_chunks": recovered, "preserved_wavs": len(preserved),
             "pause_seconds": sum(p for _, p in schedule) / 1000, "master": metrics,
             "mp3_bytes": master.stat().st_size, "elapsed_seconds": round(time.monotonic() - started, 2),
             "python_peak_rss_kib": resource.getrusage(resource.RUSAGE_SELF).ru_maxrss}
@@ -162,6 +200,7 @@ async def _run(directory, words):
 def main_cli() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--words", type=int, help="Override the host target for reproducible load testing")
+    parser.add_argument("--restart", action="store_true", help="Restart audio workers at each quarter")
     args = parser.parse_args()
     policy = load_policy()
     _, low, high = duration_bounds({"host": policy["default_host"], "format": "hotfix",
@@ -170,7 +209,7 @@ def main_cli() -> None:
     if not 2500 <= words <= 5500:
         parser.error("Use 2500–5500 words")
     with tempfile.TemporaryDirectory(prefix="studio-long-") as folder:
-        print(json.dumps(asyncio.run(_run(Path(folder), words)), indent=2))
+        print(json.dumps(asyncio.run(_run(Path(folder), words, args.restart)), indent=2))
 
 
 if __name__ == "__main__":

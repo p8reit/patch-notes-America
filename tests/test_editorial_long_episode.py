@@ -41,3 +41,11 @@ def test_short_worker_smoke(tmp_path, monkeypatch):
     assert result["master"]["duration"] == pytest.approx(8, abs=.15)
     assert result["markers_verified"] == result["chunks"] == 3
     assert result["simulated"] is True
+
+
+def test_quarterly_recovery_preserves_completed_recordings(tmp_path, monkeypatch):
+    monkeypatch.setattr(simulation, "SECONDS", 12)
+    result = asyncio.run(simulation._run(tmp_path, 114, restart=True))
+    assert result["restart_after_chunks"] == [1, 2, 3]
+    assert result["preserved_wavs"] == 6
+    assert result["markers_verified"] == 4

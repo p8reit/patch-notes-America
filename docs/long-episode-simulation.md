@@ -35,3 +35,15 @@ markers and the real worker, run
 ```bash
 PYTHONPATH=. python -m pytest -q tests/test_editorial_long_episode.py
 ```
+
+## Optional interrupted run
+
+```bash
+PYTHONPATH=. python scripts/simulate_long_episode.py --words 4750 --restart
+```
+
+At each quarter of the chunk count, the mock holds the next speech request
+while the isolated worker shuts down. Startup must resume the same durable job.
+The simulation checks completed raw and normalized WAV digests, the final
+manifest count and all decoded markers. This exercises worker shutdown during
+inference. It does not reboot the host or interrupt a live service.
