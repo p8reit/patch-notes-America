@@ -13,5 +13,6 @@ interrupted checks can be retried. No audio is rewritten or deleted.
 
 These are technical checks, not speech recognition or listening tests.
 The initial thresholds are conservative development defaults. Artifact hashes
-must be revalidated before release; release approval is not yet connected.
+are revalidated by the [release manager](editorial-release.md) during preparation,
+approval and readiness checks.
 No production renderer, deployment or legacy storage changes.

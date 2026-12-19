@@ -65,3 +65,32 @@ the short preview passes. Compare actual word count against the 140 WPM target.
 For the consolidated preview candidate, run `PYTHON=.venv/bin/python bash scripts/editorial-preflight.sh <full-commit-sha>` from a clean isolated worktree with its existing dependencies installed. The preflight runs editorial and full regression suites, dependency and syntax checks, and verifies the worktree. It never starts services or alters deployment. Do not build or replace a container if it fails. Wider internet discovery, same-port frontend exposure, artwork/publishing, semantic deduplication and model replacement are deferred until the core acceptance gates pass.
 
 Gate B0 quality: a completed job alone is insufficient. Require a clean final consistency review, target word count within ±15%, no duplicated cold open or repeated CTA, no invented promotional destinations, accurate attribution and neutral framing, early humorous CTA and constructive close. Review against the actual saved excerpts before any handoff. A technical preview that fails quality must not be adopted. Retest writing from the same saved failed research when available.
+
+## Offline production reliability check
+
+From an isolated Studio V2 checkout with the application dependencies, pytest,
+FFmpeg and FFprobe installed, run
+
+    PYTHONPATH=. python -m pytest -q tests/test_editorial_production_reliability.py
+
+The check uses temporary SQLite stores and output directories. It supplies
+a clean model review and synthetic speech responses. The real verification
+worker, approval store, render intent, audio queue, MP3 assembly, QA and
+release manager run together. No live model, persistent approval, deployment
+or publication is involved.
+
+- Interrupt after durable job creation but before the editorial link is saved.
+  A restart must hold the intent for operator reconciliation. Zero or multiple
+  matches must leave it unresolved. A unique match recovers the existing job.
+- Interrupt speech during the second chunk. Recovery must reuse the first
+  recording and produce one job, one cold open and one final MP3.
+- Reject zero samples, excessive clipping and repeated PCM blocks. Measure an
+  interior gap and reject silent or wrong-duration MP3 copies. Check that QA
+  and release review leave the original files byte-for-byte intact.
+- Require a matching QA report and explicit simulated release approval. Edit
+  the script, attempt stale approval, then revert to the original words.
+  Both revisions require new verification and approval.
+
+A pass establishes these offline behaviors for the tested revision. Repetition
+here means repeated signal blocks. Human review still covers repeated words,
+voice quality, pause edits and the final approved master on the target host.
