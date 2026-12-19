@@ -47,3 +47,18 @@ while the isolated worker shuts down. Startup must resume the same durable job.
 The simulation checks completed raw and normalized WAV digests, the final
 manifest count and all decoded markers. This exercises worker shutdown during
 inference. It does not reboot the host or interrupt a live service.
+
+## Editorial recovery before rendering
+
+Run the independent pre-render checks with
+
+```bash
+PYTHONPATH=. python -m pytest -q tests/test_editorial_recovery_handoff.py
+```
+
+These tests interrupt a 25-minute preview after each active stage transition
+and reopen its temporary SQLite workspace. Interrupted previews must remain
+held without creating production episodes. The writing retry uses a new ID
+and preserved evidence. A separate scheduler check interrupts immediately
+after a script revision is saved and verifies that restarting does not write
+another draft or grant approval.
