@@ -1,5 +1,7 @@
 # Story grouping and automatic research selection
 
+Related-article suggestions ignore common Q&A wording such as “questions answered” when measuring topic overlap. Check that both sources describe the same event before starting research.
+
 The opt-in selection worker groups recent candidates using conservative headline-token overlap. Cross-category matches require at least four shared tokens and 75% Jaccard similarity; within-category thresholds remain unchanged. A small explicit mapping normalizes
 publication verb variants (publish, release, announce) while retaining the
 three-shared-token and 60% Jaccard thresholds. Groups rank by distinct hostnames

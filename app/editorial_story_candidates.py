@@ -21,6 +21,7 @@ MATCH_SCHEMA = {
     },
 }
 GENERIC = tokens("news report reports latest today world people government official officials "
+                 "question questions answer answers answered "
                  "company companies study research experts time year years first says said "
                  "according release announce publish find found could would more most also")
 
