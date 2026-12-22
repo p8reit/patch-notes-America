@@ -4,6 +4,7 @@ import logging
 import re
 from collections.abc import Iterator
 from copy import deepcopy
+from app.editorial_long_draft import extend_draft
 from app.editorial_workflow import Stage, fingerprint
 from app.editorial_local_writer import (load_policy, MAX_RESPONSE, request_structured,
                                         SCRIPT_RESPONSE_SCHEMA, FINDINGS_RESPONSE_SCHEMA,
@@ -186,7 +187,7 @@ def parse_findings(raw, script, passages=None, evidence=None):
     return grounded
 
 
-def review_script(research, script, writer, *, preview=False):
+def review_script(research, script, writer, *, preview=False, batched=False):
     instruction = (
         ("Audit this preview against unapproved research and source excerpts. " if preview else
          "Audit this podcast script against the approved research and source excerpts. ") +
@@ -222,8 +223,6 @@ def review_script(research, script, writer, *, preview=False):
             {k:v for k,v in source.items() if k != "excerpt"}
             for source in research["source_excerpts"] if isinstance(source, dict)
         ]
-    data = json.dumps({"research":review_research,"script_metadata":metadata,
-                       "passages":passages,"evidence":evidence,"policy":policy},ensure_ascii=False)
     preview_anchor_rules = (
         "Before returning any finding, check that the selected passage itself contains the asserted defect. "
         "Never attach a finding about a quotation or attribution to a different adjacent sentence. "
@@ -268,6 +267,41 @@ def review_script(research, script, writer, *, preview=False):
         "Never invent a passage ID. "
     )
     prefix = instruction + rules + ending
+    batches = [{}]
+    size = 0
+    for key, passage in passages.items():
+        cost = len(passage["text"]) + 50
+        if batched and size + cost > 6000:
+            batches.append({})
+            size = 0
+        batches[-1][key] = passage
+        size += cost
+    if len(batches) > 1:
+        # Review the opening and closing together for whole-episode policy checks.
+        spoken = [k for k, v in passages.items() if v["field"] == "transcript"]
+        edges = set(spoken[:4] + spoken[-3:])
+        batches.append({k: v for k, v in passages.items()
+                        if k in edges or v["field"] != "transcript"})
+    findings = []
+    for index, batch in enumerate(batches, 1):
+        context = ""
+        if len(batches) > 1 and index == len(batches):
+            context = ("Review the cold open, description, opening and closing together for "
+                       "required branding, early CTA, repetition and constructive ending. "
+                       "The middle was separately reviewed. ")
+        elif len(batches) > 1:
+            context = (f"Review part {index} of {len(batches)-1}. Only flag defects in these passages. "
+                       "Do not infer missing context, CTA or conclusion from absent sections. ")
+        for finding in _review_batch(structured, context + prefix, review_research, metadata,
+                                     batch, evidence, policy, script):
+            if not batched or finding not in findings:
+                findings.append(finding)
+    return findings + quality_findings(script, policy) + evidence_year_findings(research, script)
+
+
+def _review_batch(structured, prefix, review_research, metadata, passages, evidence, policy, script):
+    data = json.dumps({"research":review_research,"script_metadata":metadata,
+                       "passages":passages,"evidence":evidence,"policy":policy},ensure_ascii=False)
     schema = review_schema(passages, evidence)
     raw = structured(prefix + "INPUT JSON:\n" + data, schema)
     try:
@@ -283,7 +317,7 @@ def review_script(research, script, writer, *, preview=False):
             findings = parse_findings(raw, script, passages, evidence)
         except ValueError as invalid:
             raise InvalidVerificationResponse(str(invalid)) from invalid
-    return findings + quality_findings(script, policy) + evidence_year_findings(research, script)
+    return findings
 
 
 def correct_script(research,script,findings,writer, *, preview=False):
@@ -591,7 +625,29 @@ def verify_episode(store,episode_id,version,writer,model,corrections=MAX_CORRECT
     original=script
     if script.get("verification_corrected"):
         corrections=0
-    script, reports = review_and_correct(research, script, writer, corrections)
+    policy = load_policy()
+    bounds = duration_bounds(script, policy)
+    if (corrections and script.get("target_minutes") == 25 and bounds
+            and bounds[0] < bounds[1] and callable(getattr(writer, "structured", None))):
+        # One bounded repair, followed by review only. Never request a full rewrite.
+        stage = "Expansion"
+        try:
+            script = extend_draft(research, script, writer, policy)
+            stage = "Verification"
+            findings = review_script(research, script, writer, batched=True)
+        except ValueError as exc:
+            # Report the transport class without including request bodies or URLs.
+            cause = exc.__cause__
+            while cause and isinstance(cause, ValueError):
+                cause = cause.__cause__
+            if cause and "Ollama request failed" in str(exc):
+                status = getattr(getattr(cause, "response", None), "status_code", None)
+                code = f" HTTP {status}" if status is not None else ""
+                raise ValueError(f"{stage}: local Ollama {type(cause).__name__}{code}") from exc
+            raise
+        reports = [{"digest": fingerprint(script), "findings": findings}]
+    else:
+        script, reports = review_and_correct(research, script, writer, corrections)
     current, latest, _ = store.get(episode_id)
     if current["version"]!=episode["version"] or latest.approved(Stage.SCRIPT):
         raise Conflict("Script changed during verification")
