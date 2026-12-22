@@ -24,3 +24,5 @@ configured, the operator can select a group even when recurring selection is
 disabled. The selection is atomic, uses current grouping, counts toward the
 existing daily budget, and never approves a dossier. Explicit selections may
 exceed the automatic daily budget. Evidence and research remain asynchronous.
+
+Related-article suggestions ignore common Q&A wording such as “questions answered” when measuring topic overlap. Check that both sources describe the same event before starting research.
