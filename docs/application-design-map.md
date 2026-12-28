@@ -581,3 +581,18 @@ Structured script previews with an out-of-range duration spend one of the existi
 For in-range structured previews the correction loop now requests up to eight eligible passage replacements, with a separate 2,048-token response budget. The application validates unique IDs and exact original offsets, limits replacement lengths, recomputes duration, and retains all unedited content and metadata. Ambiguous anchors, invalid patches, and unchanged drafts cannot clear blockers; changed drafts require a fresh review. Production correction behavior is unchanged.
 
 Underlength preview repairs request a bounded new narration passage rather than a full rewrite. The application inserts it before the existing close and verifies the assembled draft. Incomplete model responses identify the stage and available token counts; an incomplete initial draft is rejected, while a truncated repair or review retains the latest usable preview without bypassing blocking findings or approval requirements. The shared GPU lease and production rendering workflow are unchanged.
+
+## Studio V2 editorial and pause review
+
+The optional integrated factory attaches the editorial workspace to Studio.
+Story Desk at `/stories` supports discovery, evidence and research approval.
+Script Desk at `/stories/script/{anchor}` uses the same workspace for drafting,
+verification, revisions and human script approval. Release remains separate.
+The calibrated 25-minute Wade Mercer target is 5,200 spoken words unless
+overridden by host policy. Check actual duration on the rendered master.
+
+Both launch modes run a background review of completed episodes. Pause
+Reviews at `/pause-reviews` compares the master with derived audio cached
+under `DATA_DIR/pause-reviews`. Episode downloads prefer the current cleaned
+copy when available. Append `?original=true` to the episode download URL to
+retrieve the original master. See [installation checks](v2-integration.md).

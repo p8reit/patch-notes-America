@@ -1,47 +1,37 @@
 # Studio V2 integration
 
-This branch combines the published editorial foundation, browser acceptance,
-long-form reliability and draft-repair changes. It is a staging branch.
-The default Docker command still starts the original Studio. Do not replace
-the running installation with this branch until TowerDoom's newer source
-has been reconciled and tested.
+The TowerDoom export from local HEAD 3a22a29 (29 files, no deletions)
+is integrated with the published long-draft repair. Four overlapping
+files were identical. Story pairing keeps the Q&A filter. Verification
+uses bounded production batches and retains preview and numeric checks.
+The original checkout and its runtime configuration remain separate.
 
-## Collect TowerDoom source for review
+## Validate the Docker plan without starting services
 
-Wait until the local development session has finished editing. Use the primary
-checkout that built Story Desk. Use a full clone of the integration branch
-so Git can read the baseline. No virtual environment or Docker access is needed.
+Run from the clean staged source directory. The V2 override selects the
+integrated factory with one worker. Keep GPU_MODEL_HANDOFF enabled.
+The default Compose command still launches the original entry point.
 
 ```bash
-cd ~/repos
-git clone -b integration/studio-v2 git@github.com:p8reit/patch-notes-America.git patch-notes-v2-integration
-python3 patch-notes-v2-integration/scripts/export_v2_source.py \
-  patch-notes-studio-v2 ~/studio-v2-source.zip
+docker compose -f docker-compose.yml -f docker-compose.gpu.yml -f docker-compose.studio-v2.yml config --quiet
 ```
 
-The Python 3.10+ helper compares working files to the published editorial
-foundation. The manifest lists deletions for review only. It includes changed
-application, test and script source plus selected build and editorial policy
-files. Git-ignored new files, runtime data, saved episodes, audio, host profiles,
-.env and Git history are excluded. The check for embedded credentials is
-heuristic. Inspect the archive before sharing. It never uploads anything,
-edits the source checkout or overwrites an existing archive.
+For a disposable image check using only committed files, run from the same
+checkout with Bash and Docker. This runs no application lifespan or workers.
 
-## Acceptance before replacing the installation
+```bash
+set -o pipefail
+image="patchnotes-studio-v2:$(git rev-parse --short HEAD)"
+git archive HEAD Dockerfile requirements.txt app config episodes | docker build -t "$image" -
+docker run --rm --network none "$image" python -c 'from app.editorial_integrated import create_app; routes={r.path for r in create_app().routes}; assert {"/stories","/stories/script/{anchor}","/pause-reviews"} <= routes'
+```
 
-1. Reconcile the manifest against the integration branch. Review overlapping
-   changes manually, especially verification, scheduler and voice timing.
-   Confirm the deployed entry point and any external launch overrides separately.
-2. Test a fresh full clone using an external virtual environment. Run
-   `PYTHON=/path/to/venv/bin/python bash scripts/editorial-preflight.sh "$(git rev-parse HEAD)"`
-   with requirements.txt, pytest, Node, FFmpeg and ffprobe installed.
-3. Exercise Story Desk, scheduled writing, review, stale approvals and recovery
-   against isolated data. Confirm no automatic render or publication.
-4. Keep the existing checkout, image and mounts for rollback. Verify backups
-   of configuration, voices, model volumes, databases, approvals and media.
-   Verify data paths before cutover. Never start two workers on the same data.
-5. Record the validated commit and install from that one revision. Qualify
-   the two underlength drafts on copies before retrying live jobs.
+Keep production on hold. Starting Studio can resume persisted work and scan
+completed masters. Before cutover, verify backups, host configuration, model
+volumes, GPU readiness, port mappings and all bind mounts. Never point two
+workers at the same data. Qualify on isolated copies with local models.
+Require separate human research, script and release decisions. Do not publish.
+Retain the old image, checkout and matching data snapshot for rollback.
 
 ## Install a pinned validation copy
 

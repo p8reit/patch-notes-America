@@ -17,6 +17,7 @@ from typing import Any, List
 from uuid import uuid4
 
 import httpx
+from app.pause_reviews import PauseReviews
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
@@ -1442,7 +1443,17 @@ async def application_lifespan(_app: FastAPI):
         await stop_generation_workers()
 
 
-app.router.lifespan_context = application_lifespan
+pause_reviews = PauseReviews(OUTPUT_DIR, DATA_DIR)
+app.include_router(pause_reviews.router(templates))
+
+
+@asynccontextmanager
+async def studio_lifespan(app: FastAPI):
+    async with application_lifespan(app), pause_reviews.running():
+        yield
+
+
+app.router.lifespan_context = studio_lifespan
 
 
 async def process_generation_job(job_id: str) -> None:
@@ -2712,14 +2723,18 @@ async def download_clip(episode_slug: str, clip_id: str):
 
 
 @app.get("/api/episodes/{episode_slug}/download")
-async def download_episode(episode_slug: str):
+async def download_episode(episode_slug: str, original: bool = False):
     episode_dir = OUTPUT_DIR / episode_slug
     if not episode_dir.exists():
         raise HTTPException(status_code=404, detail="Episode not found")
     mp3_files = list(episode_dir.glob("*.mp3"))
     if not mp3_files:
         raise HTTPException(status_code=404, detail="Episode audio not found")
-    return FileResponse(mp3_files[0], media_type="audio/mpeg", filename=mp3_files[0].name)
+    master = mp3_files[0]
+    selected = master if original else await asyncio.to_thread(pause_reviews.preferred_audio, master)
+    filename = master.name if selected == master else f"{master.stem}-cleaned.mp3"
+    return FileResponse(selected, media_type="audio/mpeg", filename=filename,
+                        headers={"Cache-Control": "no-store"})
 
 RESEARCH_PACKETS_DIR = CONFIG_DIR / "research_packets"
 RESEARCH_PACKETS_DIR.mkdir(parents=True, exist_ok=True)

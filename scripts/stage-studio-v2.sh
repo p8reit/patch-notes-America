@@ -23,7 +23,9 @@ cd source
 "$PYTHON" -m pip freeze > "$stage/packages.txt"
 bash scripts/editorial-preflight.sh "$revision"
 printf '%s\n' "$revision" > "$stage/offline-tested-commit.txt"
-for file in app/story_desk.py app/templates/stories.html; do
+for file in app/{story_desk,script_desk,pause_reviews,editorial_integrated}.py \
+    app/templates/{stories,script,pause-reviews}.html app/static/{stories,script}.{css,js} \
+    docker-compose.studio-v2.yml; do
     if ! git cat-file -e "HEAD:$file" 2>/dev/null; then
         echo "Incomplete V2 source. Missing $file. Keep production on hold." >&2
         exit 3

@@ -1,0 +1,132 @@
+"""Opt-in Playwright check. No live feeds, local models or production approvals."""
+import shutil
+import socket
+import threading
+import time
+from runpy import run_path
+
+from playwright.sync_api import expect, sync_playwright
+import uvicorn
+
+
+def test_story_desk_browser(tmp_path):
+    app, ws = run_path("tests/test_story_desk.py")["build"](tmp_path)
+    with socket.socket() as sock, sync_playwright() as api:
+        sock.bind(("127.0.0.1", 0))
+        server = uvicorn.Server(uvicorn.Config(app, log_level="error"))
+        thread = threading.Thread(target=server.run, kwargs={"sockets":[sock]}, daemon=True)
+        thread.start()
+        try:
+            for _ in range(200):
+                if server.started:
+                    break
+                time.sleep(.02)
+            assert server.started
+            browser = api.chromium.launch(executable_path=shutil.which("chromium"))
+            page = browser.new_page(viewport={"width":1320,"height":900})
+            errors = []
+            page.on("pageerror", lambda e: errors.append(str(e)))
+            page.goto(f"http://127.0.0.1:{sock.getsockname()[1]}/stories")
+            def click(key):
+                page.locator("#"+key).click()
+            click("discover")
+            expect(page.locator("#discover")).to_be_disabled()
+            expect(page.locator("#discover")).to_contain_text("Finding")
+            ws.discovery.tick()
+            expect(page.locator(".story")).to_have_count(2, timeout=10000)
+            page.locator("#query").fill("fishing")
+            page.locator("#pairs").check()
+            expect(page.locator("#count")).to_have_text("1 pair")
+            page.locator("#query").fill("Bay Journal")
+            expect(page.locator("#list .story").first).to_contain_text("Bay Journal")
+            click("change")
+            page.locator("#match").fill("harbor")
+            page.locator("[data-pick]").first.click()
+            page.locator("#same").check()
+            click("select")
+            expect(page.locator("#detail")).to_contain_text("Collecting evidence")
+            page.reload()
+            expect(page.locator("#detail")).to_contain_text("Collecting evidence")
+            ws.evidence.tick()
+            ws.evidence.tick()
+            ws.research.tick()
+            expect(page.locator("#detail")).to_contain_text("Ready for review", timeout=10000)
+            click("detail details:last-of-type summary")
+            page.locator("#feedback").fill("Clarify the timeline")
+            page.reload()
+            click("detail details:last-of-type summary")
+            expect(page.locator("#feedback")).to_have_value("Clarify the timeline")
+            click("revise")
+            expect(page.locator("#detail")).to_contain_text("Revising")
+            ws.feedback.tick()
+            expect(page.locator("#detail")).to_contain_text("Revised angle", timeout=10000)
+            expect(page.locator("#approve")).to_be_disabled()
+            page.locator("#confirm").check()
+            click("approve")
+            expect(page.locator("#detail")).to_contain_text("Research approved")
+            page.set_viewport_size({"width":375,"height":780})
+            page.reload()
+            expect(page.locator("#detail")).to_be_visible()
+            assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+            click("back")
+            expect(page.locator("#rail")).to_be_visible()
+            page.locator(".story").first.click()
+            expect(page.locator("#detail")).to_contain_text("Research approved")
+            writer = run_path("tests/test_script_desk.py")["ScriptWriter"]()
+            ws.queue.writer = ws.verification.writer = ws.feedback.writer = writer
+            ws.verification.configure(True)
+            page.locator(".scriptGo a").click()
+            expect(page.locator("#countWords")).to_contain_text("5,200")
+            assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+            page.set_viewport_size({"width":1320,"height":900})
+            click("write")
+            expect(page.locator("#start")).to_contain_text("Draft scheduled")
+            assert ws.queue.run_once()
+            click("refresh")
+            expect(page.locator("#checks")).to_contain_text("Waiting for verification")
+            assert ws.verification.tick()
+            expect(page.locator("#checks")).to_contain_text("Review complete", timeout=10000)
+            expect(page.locator("#approveScript")).to_be_disabled()
+            page.locator("[data-find]").first.click()
+            expect(page.locator("#transcript")).to_be_focused()
+            page.locator("#transcript").fill("The harbor will reopen.\n\nWade Mercer here.")
+            expect(page.locator("#confirmScript")).to_be_disabled()
+            page.reload()
+            expect(page.locator("#transcript")).to_have_value("The harbor will reopen.\n\nWade Mercer here.")
+            click("save")
+            expect(page.locator("#checks")).to_contain_text("Waiting for verification")
+            assert ws.verification.tick()
+            click("refresh")
+            expect(page.locator("#checks")).to_contain_text("Review complete")
+            page.locator("[data-view=changes]").click()
+            expect(page.locator("#changes ins").first).to_contain_text("The harbor will reopen.")
+            page.locator("[data-view=sources]").click()
+            expect(page.locator("#sources")).to_contain_text("Revised angle")
+            page.locator("[data-view=checks]").click()
+            page.locator("#checks summary").click()
+            page.locator("#instructions").fill("Try a question.")
+            click("request")
+            expect(page.locator("#checks")).to_contain_text("Revising")
+            assert ws.feedback.tick()
+            assert ws.verification.tick()
+            click("refresh")
+            expect(page.locator("#cold_open")).to_have_value("Remember the first boat you ever saw?")
+            click("read")
+            expect(page.locator("#transcript")).not_to_be_editable()
+            click("read")
+            page.locator("#confirmScript").check()
+            click("approveScript")
+            expect(page.locator("#checks")).to_contain_text("Script approved")
+            expect(page.locator("#transcript")).not_to_be_editable()
+            page.locator(".brand").click()
+            expect(page.locator("#detail")).to_contain_text("Research approved")
+            click("scripts")
+            expect(page.locator("#draftList")).to_contain_text("Script approved")
+            page.locator("#draftList a").click()
+            expect(page.locator("#checks")).to_contain_text("Script approved")
+            assert not errors, errors
+            assert len(ws.store.list()) == 1
+            browser.close()
+        finally:
+            server.should_exit = True
+            thread.join(timeout=8)

@@ -54,11 +54,11 @@ def test_preview_correction_runs_and_still_requires_clean_final_review():
     research = {"angle":"Report","sources":[{"id":"s","title":"Report","url":"https://example.org/r",
                  "retrieved_on":"2026-12-15"}],
                 "claims":[{"id":"c","statement":"Report exists","status":"unverified"}]}
-    before = " ".join(f"word{i}" for i in range(500))
-    close = " ".join(f"word{i}" for i in range(500, 520))
+    before = " ".join(f"word{i}" for i in range(620))
+    close = " ".join(f"word{i}" for i in range(620, 640))
     initial = {"transcript":before + "\n\n" + close,"cold_open":"Welcome.","description":"Report.",
                "image_prompt":"Blueprint"}
-    addition = " ".join(f"new{i}" for i in range(179))
+    addition = " ".join(f"new{i}" for i in range(309))
     class Writer:
         model = "test"
         corrections = 0
@@ -67,16 +67,20 @@ def test_preview_correction_runs_and_still_requires_clean_final_review():
             if schema == EXPANSION_RESPONSE_SCHEMA:
                 self.corrections += 1
                 assert self.reviews == 0, "Repair known duration before model review"
-                assert "approximately 179 words" in prompt
+                assert "approximately 309 words" in prompt
+                assert "listener question" in prompt
                 data = json.loads(prompt.split("INPUT JSON:\n", 1)[1])
                 assert data["before"] == before and data["ending"] == close
                 return json.dumps({"addition": addition})
             if schema == SCRIPT_RESPONSE_SCHEMA:
                 assert not prompt.startswith("Revise"), "Length-only repair must not rewrite the entire draft"
+                assert "about 950 total spoken words" in prompt
+                assert "922–978 words at 190" in prompt
+                assert "Never change speaking speed" in prompt
                 return json.dumps(initial)
             self.reviews += 1
             data = json.loads(prompt.split("INPUT JSON:\n", 1)[1])
-            assert any("new178" in p["text"] for p in data["passages"].values())
+            assert any("new308" in p["text"] for p in data["passages"].values())
             assert any(close == p["text"] for p in data["passages"].values())
             return '{"findings":[]}'
     writer = Writer()
@@ -84,7 +88,8 @@ def test_preview_correction_runs_and_still_requires_clean_final_review():
     assert writer.corrections == 1
     assert writer.reviews == 1
     assert result["script"]["transcript"] == "\n\n".join((before, addition, close))
-    assert result["script"]["word_count"] == 700
+    assert result["script"]["word_count"] == 950
+    assert result["script"]["estimated_runtime_minutes"] == 5.0
     assert all(result["script"][k] == initial[k] for k in ("cold_open", "description", "image_prompt"))
     assert result["review"] == "reviewed"
     assert result["passes"][0]["findings"][0]["severity"] == "blocking"
@@ -135,3 +140,42 @@ def test_duration_boundaries():
         script = {"cold_open":"Welcome.", "transcript":" ".join(f"word{i}" for i in range(count-1)),
                   "description":"Report.", "target_minutes":5}
         assert bool(quality_findings(script, POLICY)) == (count in (594, 806))
+
+
+def test_measured_rate_overrides_and_legacy_fallback():
+    from app.editorial_script_quality import duration_bounds, speaking_rate
+    wade = {"host": "Wade Mercer", "target_minutes": 5, "transcript": "word " * 950}
+    assert duration_bounds(wade, POLICY) == (950, 922, 978)
+    assert duration_bounds(dict(wade, target_minutes=10), POLICY) == (950, 1411, 1909)
+    assert duration_bounds(dict(wade, host="Guest"), POLICY) == (950, 595, 805)
+    assert speaking_rate({}, POLICY) == 140
+    assert speaking_rate({"host": "Guest"}, POLICY) == 140
+    calibrated = {**POLICY, "host_words_per_minute": {"Guest": 150}}
+    assert speaking_rate({"host": "Guest"}, calibrated) == 150
+    assert speaking_rate(wade, calibrated) == 190
+    assert speaking_rate(dict(wade, target_minutes=10), POLICY) == 166
+    assert speaking_rate(wade, {"host_words_per_minute": {"Wade Mercer": 180}}) == 180
+    with pytest.raises(ValueError):
+        speaking_rate(wade, {"host_words_per_minute": {"Wade Mercer": 0}})
+
+
+def test_measured_rate_preserves_duration_and_cold_open_gates():
+    doc = {"host": "Wade Mercer", "target_minutes": 5}
+    for n in (831, 921, 922, 947, 978, 979):
+        doc["transcript"] = " ".join(f"w{i}" for i in range(n))
+        assert bool(quality_findings(doc, POLICY)) == (n in (831, 921, 979))
+    doc["transcript"] = " ".join(f"w{i}" for i in range(870))
+    doc["cold_open"] = " ".join(f"intro{i}" for i in range(80))
+    assert "Cold open exceeds 79 words" in quality_findings(doc, POLICY)[0]["reason"]
+
+
+def test_wade_deep_dive_target_counts_open_once_and_preserves_other_rates():
+    from app.editorial_script_quality import duration_bounds, speaking_rate
+    plan = {"host": "Wade Mercer", "target_minutes": 25,
+            "cold_open": "Two worms.", "transcript": "word " * 5198}
+    assert speaking_rate(plan, POLICY) * 25 == 5200
+    assert duration_bounds(plan, POLICY) == (5200, 4420, 5980)
+    assert speaking_rate(dict(plan, target_minutes=5), POLICY) == 190
+    assert speaking_rate(dict(plan, target_minutes=40), POLICY) == 166
+    assert speaking_rate(dict(plan, host="Guest"), POLICY) == 140
+    assert speaking_rate(plan, {"host_words_per_minute": {"Wade Mercer": 180}}) == 180

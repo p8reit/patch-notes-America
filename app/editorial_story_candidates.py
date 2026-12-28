@@ -2,6 +2,7 @@
 from collections import Counter
 from datetime import datetime, timedelta
 import json
+import re
 from math import log
 from urllib.parse import urlsplit
 
@@ -78,6 +79,24 @@ def related_pairs(items, direction=(), limit=12):
     return groups
 
 
+# A broad beat or institution alone cannot establish an event match.
+BROAD = GENERIC | tokens("space science exploration agency agencies NASA ESA European "
+                         "Europe technology industry business national international "
+                         "this that their its they these those there which when where "
+                         "than into been over only other through some just both them "
+                         "can not all our now may are one two evidence article source")
+
+
+def nearby_phrases(excerpt: str, quote: str) -> set[tuple[str, ...]]:
+    """Allow a shared name in the immediate context of a pronoun or short quote."""
+    start = excerpt.index(quote)
+    context = excerpt[max(0, start - 240):start + len(quote) + 240]
+    words = re.findall(r"[a-z0-9]+", context.lower())
+    return {phrase for phrase in zip(words, words[1:], words[2:])
+            if all(len(word) > 2 and word.isalpha() for word in phrase)
+            and len(tokens(" ".join(phrase)) - BROAD) >= 2}
+
+
 def check_related_evidence(sources, writer):
     """Require explicit evidence from both articles; do not assert independent corroboration."""
     prompt = (
@@ -88,6 +107,8 @@ def check_related_evidence(sources, writer):
         "Return JSON related (boolean), reason (string), and quotes (array). "
         "If related, include exactly one verbatim supporting excerpt quote of at least "
         "20 characters from each source, with its source_id. If unsure, return false. "
+        "Choose short quotes sharing at least two specific words naming the subject or event. "
+        "Two unrelated missions in the same field do not qualify. "
         "Do not invent quotes. A related result is only a research lead, not verification.\nINPUT JSON:\n"
         + json.dumps(sources, ensure_ascii=False))
     raw = request_structured(writer, prompt, MATCH_SCHEMA)
@@ -100,10 +121,14 @@ def check_related_evidence(sources, writer):
     if not result["related"]:
         return False, result["reason"][:500]
     quotes = result.get("quotes")
+    if len(sources) != 2 or sources[0]["id"] == sources[1]["id"]:
+        raise ValueError("Related evidence requires two distinct sources")
     evidence = {s["id"]: s["excerpt"] for s in sources}
     if not isinstance(quotes, list) or len(quotes) != len(evidence):
         raise ValueError("Related-evidence decision requires a quote from each source")
     seen = set()
+    anchors = []
+    phrases = []
     for quote in quotes:
         if not isinstance(quote, dict):
             raise ValueError("Invalid related-evidence quote")
@@ -113,4 +138,8 @@ def check_related_evidence(sources, writer):
                 or text not in evidence[key]):
             raise ValueError("Related-evidence quote not found in supplied article")
         seen.add(key)
+        phrases.append(nearby_phrases(evidence[key], text))
+        anchors.append({t for t in tokens(text) - BROAD if not t.isdigit()})
+    if len(anchors[0] & anchors[1]) < 2 and not phrases[0].intersection(phrases[1]):
+        return False, "No shared subject terms in quotes or distinctive phrase in nearby text"
     return True, result["reason"][:500]

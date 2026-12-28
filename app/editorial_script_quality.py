@@ -4,6 +4,7 @@ from math import ceil, floor
 
 # Acceptance tolerance around the requested spoken word count, not an audio guarantee.
 DURATION_TOLERANCE_PERCENT = 15
+WADE_FIVE_MINUTE_TOLERANCE_PERCENT = 3
 REPEATED_WORDS = 12
 WEB_ADDRESS = re.compile(
     r"(?i)\b(?:https?://[^\s<>]+|www\.[^\s<>]+|"
@@ -11,15 +12,46 @@ WEB_ADDRESS = re.compile(
 )
 
 
+# Wade's native-speed audition measured 84 spoken words in 30.3 seconds.
+HOST_WPM = {"Wade Mercer": 166}
+STORY_TIMING = (
+    "Preserve the host's natural cadence. Never change speaking speed or stretch audio to fit. "
+    "If short, answer a listener question with a sourced consequence, example or background. "
+    "If long, trim repeated explanations. Never add filler or unsupported claims. "
+)
+
+
+def speaking_rate(script: dict, policy: dict) -> int:
+    """Use measured host cadence, with the existing estimate for uncalibrated hosts."""
+    host = script.get("host")
+    fallback = policy.get("estimated_words_per_minute", 140)
+    if not isinstance(host, str):
+        return fallback
+    default = HOST_WPM.get(host, fallback)
+    # Roman review: 824 words in 260.15 seconds after pause cleanup.
+    if host == "Wade Mercer" and script.get("target_minutes") == 5:
+        default = 190
+    # Galaxy and Mariana: 9,800 words in 2,832.39 cleaned seconds (207.6 WPM).
+    elif host == "Wade Mercer" and script.get("target_minutes") == 25:
+        default = 208
+    rate = policy.get("host_words_per_minute", {}).get(host, default)
+    if type(rate) is not int or rate <= 0:
+        raise ValueError("Host speaking rate must be a positive integer")
+    return rate
+
+
 def duration_bounds(script, policy):
     """Return the actual spoken count and inclusive range, if a target is set."""
     target = script.get("target_minutes")
     if not isinstance(target, (int, float)) or isinstance(target, bool) or target <= 0:
         return None
-    wpm = policy.get("estimated_words_per_minute", 140)
+    wpm = speaking_rate(script, policy)
     actual = len((script.get("cold_open", "") + " " + script.get("transcript", "")).split())
-    lower = ceil(target * wpm * (100-DURATION_TOLERANCE_PERCENT) / 100)
-    upper = floor(target * wpm * (100+DURATION_TOLERANCE_PERCENT) / 100)
+    tolerance = DURATION_TOLERANCE_PERCENT
+    if script.get("host") == "Wade Mercer" and target == 5:
+        tolerance = WADE_FIVE_MINUTE_TOLERANCE_PERCENT
+    lower = ceil(target * wpm * (100-tolerance) / 100)
+    upper = floor(target * wpm * (100+tolerance) / 100)
     return actual, lower, upper
 
 
@@ -48,7 +80,7 @@ def quality_findings(script, policy):
     def excerpt(text, matches, index, count):
         return text[matches[index].start():matches[index+count-1].end()]
 
-    wpm = policy.get("estimated_words_per_minute", 140)
+    wpm = speaking_rate(script, policy)
     target = script.get("target_minutes")
     bounds = duration_bounds(script, policy)
     if bounds is not None:

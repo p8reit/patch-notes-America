@@ -515,3 +515,269 @@ def test_targeted_preview_skips_chunk_cutting_across_word():
     script = {"transcript": "x" * 1800 + "y" * 50}
     quote = script_passages(script)["p2"]["text"]
     assert not correction_targets(script, [{"quote": quote, "reason": "Check", "severity": "blocking"}])
+
+
+def test_matched_role_and_amount_are_leads_not_proof():
+    research = {"source_excerpts": [{"id": "s", "excerpt":
+        "Facebook\nA spokesperson for the board denied the 83.3 million figure."}]}
+
+    class Writer:
+        def structured(self, prompt, schema):
+            data = json.loads(prompt.split("INPUT JSON:\n")[1])
+            assert data["lexical_matches"] == {"p1": ["e2"], "p2": ["e2"]}
+            assert "same role suffices" in prompt
+            assert "opening narration and cold open together" in prompt
+            return json.dumps({"findings": [finding(kind="contradiction", severity="advisory",
+                evidence_ref="e2", reason="Confirmed reverses denied")]})
+
+    result = review_script(research, {"transcript":
+        "A spokesperson for the board confirmed it. They reported 83.3 million."}, Writer())
+    assert result[0]["severity"] == "blocking"
+    assert "denied" in result[0]["reason"]
+
+
+def test_navigation_citation_requires_fresh_review_and_preserves_real_blocker():
+    class Writer:
+        calls = 0
+
+        def structured(self, prompt, schema):
+            self.calls += 1
+            if self.calls == 1:
+                return json.dumps({"findings": [finding(kind="contradiction", evidence_ref="e1")]})
+            assert "Navigation label" in prompt
+            return json.dumps({"findings": [finding(kind="unsupported", severity="advisory",
+                reason="No support for this amount")]})
+
+    writer = Writer()
+    result = review_script({"source_excerpts": [{"id": "s", "excerpt": "Facebook"}]},
+                           {"transcript": "They spent 23 million."}, writer)
+    assert writer.calls == 2
+    assert result[0]["severity"] == "blocking"
+
+
+@pytest.mark.parametrize("source, ref, verdict, retained", [
+    ("The panel approved 83.3 million.", "e1", True, False),
+    ("The factory spent 83.3 million.", "e1", True, True),
+    ("The panel approved 83 million.", "e1", True, True),
+    ("The panel approved 83.3 billion.", "e1", True, True),
+    ("The panel did not approve 83.3 million.", "e1", True, True),
+    ("The panel approved 83.3 million.", "e999", True, True),
+    ("The panel approved 83.3 million.", "e1", False, True),
+    ("The panel approved 83.3 million.", "e1", None, True),
+])
+def test_preview_recheck_requires_positive_grounded_verdict(source, ref, verdict, retained):
+    class Writer:
+        def structured(self, prompt, schema):
+            if schema["required"] == ["checks"]:
+                if verdict is None:
+                    return '{"checks":[]}'
+                return json.dumps({"checks": [{"id": "0", "refs": [ref],
+                    "fully_supported": verdict, "reason": "Compared the vote and amount."}]})
+            return json.dumps({"findings": [finding(), finding(kind="policy", reason="Missing CTA")]})
+
+    research = {"source_excerpts": [{"id": "s", "excerpt": source}]}
+    script = {"transcript": "The panel approved 83.3 million."}
+    result = review_script(research, script, Writer(), preview=True)
+    assert ("Check number" in [f["reason"] for f in result]) == retained
+    assert result[-1]["reason"] == "Missing CTA"
+    assert len(review_script(research, script, Writer())) == 2
+
+
+@pytest.mark.parametrize("wrong", [
+    finding(kind="contradiction", evidence_ref="e1", reason="The vote was in 2022, not 2023."),
+    finding(reason="The passage states, 'The commission subsequently published the final tally.'"),
+    finding(reason="The script states, 'The commission subsequently published the final tally.'"),
+    finding(reason="The script states 'The commission subsequently published the final tally.'"),
+])
+def test_misdirected_objection_retries_and_retains_real_date_conflict(wrong):
+    class Writer:
+        calls = 0
+
+        def structured(self, prompt, schema):
+            self.calls += 1
+            if self.calls == 2 and wrong["kind"] == "contradiction":
+                assert "Undated citation e1" in prompt
+                assert "year conflict for p1" in prompt
+                assert "dated leads ['e2']" in prompt
+            return json.dumps({"findings": [wrong if self.calls == 1 else finding(
+                kind="contradiction", evidence_ref="e2", reason="The vote was in 2022, not 2023.")]})
+
+    writer = Writer()
+    result = review_script({"source_excerpts": [{"id": "s", "excerpt":
+        "The vote was final. The vote took place in 2022."}]},
+        {"transcript": "The vote was in 2023. The commission subsequently published the final tally."},
+        writer)
+    assert writer.calls == 2
+    assert result[0]["severity"] == "blocking"
+    assert "[Evidence e2" in result[0]["reason"]
+
+
+def test_preview_rejects_patch_introducing_repeated_narration():
+    from app.editorial_verification import review_and_correct
+
+    class Writer:
+        def structured(self, prompt, schema):
+            if schema.get("required") == ["edits"]:
+                return json.dumps({"edits": [{"passage_id": "p2", "replacement":
+                    " ".join(f"word{i}" for i in range(15))}]})
+            return json.dumps({"findings": [finding(passage_id="p2")]})
+
+    original = preview_script()
+    revised, reports = review_and_correct({}, original, Writer(), preview=True)
+    assert revised == original
+    assert len(reports) == 1
+    assert reports[0]["findings"][0]["severity"] == "blocking"
+
+
+@pytest.mark.parametrize("text", [
+    'She said “We voted; they objected and the board agreed.”',
+    'If the panel agrees and the court approves, the order takes effect.',
+    'The order (signed; still under appeal) remains in effect.',
+])
+def test_claim_boundaries_preserve_scope(text):
+    from app.editorial_verification import claim_passages, script_passages
+    passages = script_passages({"transcript": text})
+    assert claim_passages(passages) == passages
+
+
+@pytest.mark.parametrize("mode", ["supported", "missing", "wrong_ref", "denied", "duplicate"])
+def test_claim_review_requires_every_clause_and_preserves_patch_target(mode):
+    from app.editorial_verification import correction_targets
+    sentence = "The jury awarded damages in 2023; the court rejected his appeal in 2024."
+    script = {"transcript": sentence}
+    research = {"source_excerpts": [{"id": "s", "excerpt":
+        "The jury awarded damages in 2023. The court rejected his appeal in 2024."}]}
+
+    class Writer:
+        def structured(self, prompt, schema):
+            data = json.loads(prompt.split("INPUT JSON:\n")[1])
+            if schema["required"] == ["findings"]:
+                assert data["claim_context"] == {"p1": sentence}
+                assert list(data["passages"]) == ["p1c1", "p1c2"]
+                assert data["lexical_matches"] == {"p1c1": ["e1"], "p1c2": ["e2"]}
+                return json.dumps({"findings": [finding(passage_id="p1c2")]})
+            assert all(case["context"] == sentence for case in data.values())
+            checks = [{"id": key, "reason": "Compared event and date.",
+                       "refs": list(case["sources"]), "fully_supported": True}
+                      for key, case in data.items()]
+            if mode == "missing":
+                checks.pop(0)
+            if mode == "wrong_ref":
+                checks[0]["refs"] = ["e2"]
+            if mode == "denied":
+                checks[0]["fully_supported"] = False
+            if mode == "duplicate":
+                checks[0] = checks[1]
+            return json.dumps({"checks": checks})
+
+    result = review_script(research, script, Writer(), preview=True)
+    if mode == "supported":
+        assert result == []
+    else:
+        assert result[0]["severity"] == "blocking"
+        assert result[0]["quote"] == "the court rejected his appeal in 2024."
+        assert correction_targets(script, result)["p1"]["text"] == sentence
+
+
+def test_claim_contradiction_and_absent_year_cannot_be_cleared():
+    class Writer:
+        def structured(self, prompt, schema):
+            assert schema["required"] == ["findings"]
+            return json.dumps({"findings": [finding(passage_id="p1c2", kind="contradiction",
+                evidence_ref="e1", reason="The appeal was in 2024.", severity="advisory")]})
+
+    result = review_script({"source_excerpts": [{"id": "s", "excerpt": "He appealed in 2024."}]},
+                           {"transcript": "The jury voted; he appealed in 2025."}, Writer(), preview=True)
+    assert len(result) == 2
+    assert all(f["severity"] == "blocking" for f in result)
+    assert "Explicit year 2025" in result[1]["reason"]
+
+
+def test_shared_speaker_claims_and_noun_lists():
+    from app.editorial_verification import claim_passages, script_passages
+    text = ('A spokesperson described a “long and difficult process,” and said it ended. '
+            'They discussed costs, staffing, and a former manager working abroad. '
+            'The bill passed and the mayor signed it.')
+    claims = claim_passages(script_passages({"transcript": text}))
+    assert list(claims) == ["p1c1", "p1c2", "p2", "p3c1", "p3c2"]
+    assert claims["p1c2"]["text"] == "and said it ended."
+    assert claims["p1c2"]["parent"] == "p1"
+    assert claims["p3c2"]["text"] == "and the mayor signed it."
+
+
+def test_preview_reading_groups_keep_repeated_sentences_and_fields_separate():
+    from app.editorial_verification import claim_passages, reading_groups, script_passages
+    doc = {"transcript": "He spoke while he was president. That was the claim.\n\n"
+           "That was the claim. So if the motion succeeds, he may leave and the court may adjourn.",
+           "cold_open": "That was the claim.", "description": "That was the claim."}
+    passages = claim_passages(script_passages(doc))
+    assert reading_groups(doc, passages) == [["p1", "p2"], ["p3", "p4"], ["p5"], ["p6"]]
+    assert passages["p1"]["text"] == "He spoke while he was president."
+    assert passages["p4"]["text"].endswith("and the court may adjourn.")
+
+
+@pytest.mark.parametrize("kind", ["unsupported", "contradiction", "policy"])
+def test_context_never_excuses_unsupported_consequence_or_false_attribution(kind):
+    script = {"transcript": "The panel may release funds. That is the mayor’s position.\n\n"
+              "The hearing continues."}
+    research = {"source_excerpts": [{"id": "s", "excerpt": "The panel may hold a hearing."}]}
+
+    class Writer:
+        def structured(self, prompt, schema):
+            data = json.loads(prompt.split("INPUT JSON:\n")[1])
+            if schema["required"] == ["checks"]:
+                assert data["0"]["context"] == "The panel may release funds. That is the mayor’s position."
+                return json.dumps({"checks": [{"id": "0", "reason": "No funding decision.",
+                    "fully_supported": False, "refs": ["e1"]}]})
+            assert data["paragraphs"] == [["p1", "p2"], ["p3"]]
+            assert data["SCRIPT"] == [
+                "transcript: [p1] The panel may release funds. [p2] That is the mayor’s position.",
+                "transcript: [p3] The hearing continues.",
+            ]
+            assert data["evidence"]["e1"]["text"] == "The panel may hold a hearing."
+            assert "premise AND the proposed consequence" in prompt
+            return json.dumps({"findings": [finding(kind=kind, evidence_ref="e1",
+                severity="advisory", reason="Source only mentions a hearing.")]})
+
+    result = review_script(research, script, Writer(), preview=True)
+    assert result[0]["severity"] == "blocking"
+    assert result[0]["quote"] == "The panel may release funds."
+
+
+def test_clean_model_cannot_waive_calendar_year_and_dollar_errors():
+    class Writer:
+        def structured(self, prompt, schema):
+            return '{"findings":[]}'
+
+    research = {"source_excerpts": [{"id": "s", "excerpt": "On March 3, 2026 the cost was $5m."}],
+                "claims": [{"status": "uncertain", "statement": "In 1982 it was $900 million."}]}
+    result = review_script(research, {"transcript": "On March 3, 1982 the cost was $900 million."},
+                           Writer(), preview=True)
+    assert len(result) == 2 and all(f["severity"] == "blocking" for f in result)
+    assert "1982" in result[0]["reason"] and "$900 million" in result[1]["reason"]
+
+
+@pytest.mark.parametrize("amount", ["$5,000,000", "$5 million", "5 million dollars", "$5.0M"])
+def test_equivalent_money_scales_and_real_conflicts(amount):
+    from app.editorial_verification import evidence_number_findings
+    research = {"source_excerpts": [{"excerpt": "Total $5m."}]}
+    assert not evidence_number_findings(research, {"transcript": f"Total {amount}."})
+    assert evidence_number_findings(research, {"description": "Total $5 billion."})
+
+
+@pytest.mark.parametrize("amount", ["three hours", "3 hours", "3-hour", "180 minutes"])
+def test_unrelated_duration_statistic_blocks_even_when_model_returns_clean(amount):
+    from app.editorial_verification import evidence_number_findings
+    research = {"source_excerpts": [{"id": "s", "excerpt": "A glossary added three entries."}],
+                "claims": [{"status": "uncertain", "statement": "Use averages three hours."}]}
+    doc = {"cold_open": f"A study reported {amount} of use.", "transcript": "The glossary expanded."}
+
+    class Writer:
+        def structured(self, prompt, schema):
+            return '{"findings":[]}'
+
+    findings = review_script(research, doc, Writer(), preview=True)
+    assert len(findings) == 1 and findings[0]["severity"] == "blocking"
+    assert findings[0]["quote"] == doc["cold_open"]
+    research["source_excerpts"][0]["excerpt"] += " It measured 180 minutes of use."
+    assert evidence_number_findings(research, doc) == []

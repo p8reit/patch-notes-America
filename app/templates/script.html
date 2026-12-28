@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Script · Story desk</title>
+<link rel="stylesheet" href="/static/stories.css">
+<link rel="stylesheet" href="/static/script.css">
+<script src="/static/script.js" defer></script>
+</head>
+<body>
+<header><nav aria-label="Studio">
+<a href="/stories" class="brand"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12H3m8-8-8 8 8 8"/></svg> Story desk</a>
+<span class="slash">/</span><h1>Script</h1>
+<button id="refresh" class="quiet">Refresh</button>
+</nav></header>
+<main>
+<div id="notice" role="status">Loading approved research…</div>
+<section id="workspace" hidden>
+<div id="heading">
+  <div class="eyeline"><span id="series" class="kicker"></span><span id="version"></span></div>
+  <h2 id="title"></h2>
+</div>
+<div id="panes">
+<section id="paper" aria-label="Script editor">
+  <div class="tools" id="metrics">
+    <strong id="countWords"></strong><span id="runtime"></span>
+    <button class="quiet" id="read" aria-pressed="false">Read through</button>
+  </div>
+  <div id="start"></div>
+  <div id="editor" hidden>
+    <div class="manuscript">
+      <label for="cold_open">Cold open</label>
+      <textarea id="cold_open" rows="2" placeholder="Give the listener a reason to stay."></textarea>
+      <label for="transcript">Narration</label>
+      <textarea id="transcript" rows="10" placeholder="Continue after the cold open…"></textarea>
+    </div>
+    <details id="notes">
+      <summary>Episode details · Off air</summary>
+      <label for="description">Description</label><textarea rows="2" id="description"></textarea>
+      <label for="image_prompt">Artwork notes</label><textarea rows="2" id="image_prompt" maxlength="2000"></textarea>
+    </details>
+    <div id="savebar" class="tools">
+      <span id="saved" role="status"></span>
+      <button id="discard" class="quiet">Discard edits</button>
+      <button id="save" class="primary">Save &amp; verify</button>
+    </div>
+  </div>
+</section>
+<aside id="sidebar" aria-label="Review">
+  <button id="toggleReview" aria-expanded="false"><span id="reviewTitle">Review</span><span id="toggleIcon" aria-hidden="true">+</span></button>
+  <div class="bar" aria-label="Review sections">
+    <button aria-pressed="true" data-view="checks">Review</button>
+    <button aria-pressed="false" data-view="sources">Research</button>
+    <button aria-pressed="false" data-view="changes">Changes</button>
+  </div>
+  <section id="checks"></section>
+  <section id="sources" hidden></section>
+  <section id="changes" hidden></section>
+</aside>
+</div>
+</section>
+</main>
+</body></html>

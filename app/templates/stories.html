@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Story desk · Patch Notes America</title>
+<link rel="stylesheet" href="/static/stories.css">
+<script src="/static/stories.js" defer></script>
+</head>
+<body>
+<header><nav aria-label="Studio"><a href="/" class="brand"><svg viewBox="0 0 36 36" aria-hidden="true"><path d="M5 15v6m6-12v18m7-23v28m7-22v16m6-11v6"/></svg>Production Studio</a><span class="slash">/</span><h1>Story desk</h1></nav></header>
+<main>
+<div class="top"><div class="bar"><button id="inbox" aria-pressed="true">Discover</button><button id="work" aria-pressed="false">Research <span id="number"></span></button><button id="scripts" aria-haspopup="dialog">Scripts</button></div><div class="tools"><button id="sync" class="quiet" title="Refresh view" aria-label="Refresh view"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 10a8 8 0 1 0-1 7m1-14v7h-7"/></svg></button>
+<button id="discover" disabled>Find new stories</button></div></div>
+<div id="health" class="muted">Checking feeds…</div><div id="scanNote"></div>
+<div id="notice" role="status" aria-live="polite"></div>
+<div class="layout">
+<section id="rail" aria-label="Stories">
+<div id="filters">
+<label class="search"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m16 16 6 6"/></svg><input type="search" id="query" aria-label="Search headlines and outlets" placeholder="Search stories or outlets"></label>
+<div class="row"><select id="category" aria-label="Topic"><option value="">All topics</option></select><label class="check"><input type="checkbox" id="pairs">Suggested pairs</label></div>
+</div>
+<div id="count" class="meta"></div>
+<div id="list">Loading your stories…</div>
+</section>
+<article id="detail" tabindex="-1" aria-label="Story details"></article>
+</div>
+<dialog id="drafts" aria-labelledby="draftTitle">
+  <div class="spread"><h2 id="draftTitle">Scripts</h2><button id="closeDrafts">Close</button></div>
+  <div id="draftList"></div>
+</dialog>
+</main>
+</body></html>

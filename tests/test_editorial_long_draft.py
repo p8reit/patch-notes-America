@@ -130,3 +130,12 @@ def test_transport_diagnostics_do_not_expose_request(tmp_path, monkeypatch):
         verification.verify_episode(store, key, 3, Offline(), "local")
     assert "sensitive" not in str(failure.value)
     assert store.get(key)[0]["version"] == 3
+
+
+def test_batched_review_keeps_numeric_evidence_checks():
+    research = {"source_excerpts": [{"excerpt": "The reported award was $100."}]}
+    script = {"transcript": ("Background. " * 700) + "The award was $500."}
+    writer = Writer()
+    findings = verification.review_script(research, script, writer, batched=True)
+    assert len(writer.batches) > 2
+    assert sum("Dollar amount $500" in f["reason"] for f in findings) == 1

@@ -81,9 +81,16 @@ def create_app():
         if not gpu.enabled:
             raise RuntimeError("Integrated editorial mode requires GPU_MODEL_HANDOFF=true")
         # Existing recovery ordering is established before editorial admission.
-        async with main.application_lifespan(app):
-            async with editorial_runtime(root, port, main.LOCAL_AI_MODEL, main.LOCAL_AI_URL):
-                yield
+        async with main.studio_lifespan(app):
+            async with editorial_runtime(root, port, main.LOCAL_AI_MODEL, main.LOCAL_AI_URL) as workspace:
+                app.state.editorial = workspace
+                try:
+                    yield
+                finally:
+                    app.state.editorial = None
 
+    from app.story_desk import router
+    if not any(getattr(route, "path", None) == "/stories" for route in main.app.routes):
+        main.app.include_router(router)
     main.app.router.lifespan_context = lifespan
     return main.app

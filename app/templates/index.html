@@ -12,6 +12,10 @@
     <header class="studio-header">
       <p class="eyebrow">PATCH NOTES: AMERICA</p>
       <h1>Production Studio</h1>
+      {% if request.app.state.editorial %}
+      <a href="/stories" style="display:inline-block;padding:10px 18px;background:var(--studio-accent);color:#0e291d;font-weight:650;text-decoration:none;border-radius:8px;margin:14px 18px 0 0">Open story desk →</a>
+      {% endif %}
+      <a href="/pause-reviews" style="color:var(--studio-accent)">Listen to automatic pause edits →</a>
       <p class="lede">Your stories. Your voices. One production workspace.</p>
       <p class="studio-header-note">PODCASTS <span aria-hidden="true">/</span> VIDEO <span aria-hidden="true">/</span> ARTWORK</p>
     </header>
@@ -725,7 +729,7 @@
         const clipWarning = job.clip_error ? `<span class="job-error">Episode ready; automatic clips failed: ${escapeHtml(job.clip_error)}</span>` : '';
         const artWarning = job.clip_art_error ? `<span class="job-error">Clips ready without generated artwork: ${escapeHtml(job.clip_art_error)}</span>` : '';
         const detail = job.status === 'complete'
-          ? `<a class="download compact" href="${encodeURI(job.download_url)}">Download MP3</a>${clipLinks}${clipWarning}${artWarning}`
+          ? `<a class="download compact" href="${encodeURI(job.download_url)}">Download MP3</a><a class="download secondary" href="${encodeURI(job.download_url)}?original=true">Download Original</a><small class="hint">MP3 uses cleaned audio when available.</small>${clipLinks}${clipWarning}${artWarning}`
           : job.status === 'failed' ? `<span class="job-error">${escapeHtml(job.error || 'Rendering failed')}</span>`
           : job.status === 'cancelled' ? `<span class="hint">Cancelled · completed audio retained</span>${job.download_url ? `<a class="download compact" href="${encodeURI(job.download_url)}">Download MP3</a>` : ''}`
           : `<span class="hint">${progress.complete}/${progress.total} chunks · safe to close this page</span>`;
@@ -799,7 +803,7 @@
             const clipLinks = (job.clips || []).map((clip, index) => `<a class="download" href="${encodeURI(clip.download_url)}">Download clip ${index + 1}</a>`).join('');
             const clipNote = job.clip_error ? `<p class="job-error">Automatic clips could not be rendered: ${escapeHtml(job.clip_error)}</p>` : '';
             const artNote = job.clip_art_error ? `<p class="job-error">Clips rendered without generated artwork: ${escapeHtml(job.clip_art_error)}</p>` : '';
-            result.innerHTML = `<strong>${job.clips?.length ? 'Episode and social clips ready.' : 'Episode ready. Create your video in Video Studio.'}</strong><p>${escapeHtml(job.title)}</p><a class="download" href="${encodeURI(job.download_url)}">Download MP3</a>${clipLinks}${clipNote}${artNote}`;
+            result.innerHTML = `<strong>${job.clips?.length ? 'Episode and social clips ready.' : 'Episode ready. Create your video in Video Studio.'}</strong><p>${escapeHtml(job.title)}</p><a class="download" href="${encodeURI(job.download_url)}">Download MP3</a><a class="download secondary" href="${encodeURI(job.download_url)}?original=true">Download Original</a><small class="hint">MP3 uses cleaned audio when available.</small>${clipLinks}${clipNote}${artNote}`;
             result.hidden = false; reportStatus(document.getElementById('progress'), 'Background render complete.');
             activeJobPollers.delete(jobId); return;
           }

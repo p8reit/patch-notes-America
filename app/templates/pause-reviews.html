@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pause edits · Patch Notes America</title>
+<link rel="stylesheet" href="/static/styles.css">
+<link rel="stylesheet" href="/static/studio-theme.css?v=2">
+<style>
+main.shell{max-width:880px}a{color:#84dacf}article{margin:1.25rem 0}audio{width:100%;margin:.5rem 0}
+.edit-links{display:flex;flex-wrap:wrap;gap:1.5rem}small{overflow-wrap:anywhere;color:#a7b9c8}
+</style>
+</head>
+<body><main class="shell">
+<header class="studio-header">
+<a href="/">← Production Studio</a>
+<h1>Pause edits</h1>
+<p class="lede">Each review copy shortens internal silences over 2 seconds to 0.7 seconds. Speech speed stays the same. Originals and clip timings stay intact.</p>
+</header>
+<p>New episodes appear here automatically after processing. <a href="/pause-reviews">Refresh list</a></p>
+{% for episode, title, report in rows %}
+<article class="card">
+<small>{{ episode }}</small><h2>{{ title }}</h2>
+{% if report.count %}
+<p>{{ report.count }} pause{% if report.count != 1 %}s{% endif %} shortened · {{ "%.2f"|format(report.removed) }} seconds removed</p>
+<audio controls preload="none" aria-label="Pause edit for {{ title }}" src="/pause-reviews/{{ episode }}/audio"></audio>
+<details><summary>Compare original</summary>
+<audio controls preload="none" aria-label="Original for {{ title }}" src="/api/episodes/{{ episode }}/download?original=true"></audio>
+</details>
+{% elif report %}
+<p>No long internal pauses. The original is ready.</p>
+{% else %}
+<p>Waiting for pause review. The original is available now.</p>
+{% endif %}
+<div class="edit-links">
+{% if report.count %}<a href="/pause-reviews/{{ episode }}/audio?download=true">Download MP3 (cleaned)</a>{% endif %}
+<a href="/api/episodes/{{ episode }}/download?original=true">Download original</a>
+</div>
+</article>
+{% else %}
+<p>No completed episodes yet.</p>
+{% endfor %}
+</main></body></html>

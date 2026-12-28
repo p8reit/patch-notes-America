@@ -6,6 +6,7 @@ from urllib.request import Request, build_opener, ProxyHandler, HTTPRedirectHand
 from urllib.error import URLError
 from urllib.parse import urlsplit
 
+from app.editorial_script_quality import STORY_TIMING, duration_bounds, speaking_rate
 from app.editorial_workflow import Stage
 from app.editorial_store import Conflict
 from app.editorial_research import validate_dossier
@@ -156,22 +157,27 @@ def draft_script(title, research, writer, model, minutes, research_digest, *, pr
         raise ValueError("Target must be 2–60 minutes")
     policy = load_policy()
     research = validate_dossier(research)
+    host = policy["default_host"]
+    plan = {"host": host, "target_minutes": minutes}
+    rate = speaking_rate(plan, policy)
+    _, lower, upper = duration_bounds(plan, policy)
+    open_limit = int(policy.get("cold_open_max_seconds", 25) * rate / 60)
     evidence_rule = ("Use only supplied unapproved research; this is a non-production preview. "
                      if preview else "Use only approved research. ")
     prompt = (
-        "Write a solo Hotfix episode hosted by Wade Mercer: conversational, technically precise, "
+        f"Write a solo Hotfix episode hosted by {host}: conversational, technically precise, "
         "curious, funny without trivializing harm. " + evidence_rule +
         "Use only facts supported by supplied claims or directly by supplied excerpts. Attribute allegations "
         "and legal arguments explicitly; do not invent dates, platforms, quotations, consequences or motives. "
         "Explain uncertainty instead of presenting it as fact. Maintain neutral framing, not loaded choices. "
         "Never add website URLs, social handles, hashtags or unapproved promotional destinations. "
         "No speaker tags, Markdown or stage directions. Return JSON with transcript, cold_open, "
-        "description and image_prompt strings. The separate cold_open is at most 58 words and must "
+        f"description and image_prompt strings. The separate cold_open is at most {open_limit} words and must "
         "not be repeated in the transcript. Start the transcript with new material. Include one brief, "
         "fresh humorous like/follow/subscribe CTA near the beginning, using Patch Notes America branding. "
         "End with a constructive, grounded takeaway, not a second CTA. Do not repeat paragraphs. "
-        f"Target {minutes} minutes, about {minutes * 140} total spoken words including cold_open, "
-        f"within {int(minutes * 140 * 0.85)}–{int(minutes * 140 * 1.15)} words. "
+        f"Target {minutes} minutes, about {minutes * rate} total spoken words including cold_open, "
+        f"within {lower}–{upper} words at {rate} words per minute. {STORY_TIMING}"
         "Expand with sourced context and explanation, not unsupported details or filler. "
         "Do not claim the script is independently fact-checked.\nINPUT JSON:\n"
         + json.dumps({"title": title, "research": research, "policy": policy}, ensure_ascii=False)
@@ -188,7 +194,7 @@ def draft_script(title, research, writer, model, minutes, research_digest, *, pr
     draft = {k: document[k].strip() for k in required}
     words = len((draft["cold_open"] + " " + draft["transcript"]).split())
     draft.update({"host": policy["default_host"], "format": "hotfix", "target_minutes": minutes,
-                  "estimated_runtime_minutes": round(words / 140, 2), "word_count": words,
+                  "estimated_runtime_minutes": round(words / rate, 2), "word_count": words,
                   "generation": {"model": model, "policy_version": policy["version"],
                                  "research_digest": research_digest}})
     return draft

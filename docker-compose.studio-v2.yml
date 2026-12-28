@@ -1,0 +1,4 @@
+# Opt in after qualification. Inherit the existing port, volumes and GPU policy.
+services:
+  app:
+    command: ["uvicorn", "app.editorial_integrated:create_app", "--factory", "--host", "0.0.0.0", "--port", "8080", "--workers", "1"]

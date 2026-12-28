@@ -199,6 +199,10 @@ def test_related_fallback_requires_evidence_confirmation(tmp_path, accepted):
             title, summary = "Redwood expands recycling capacity", "Nevada lithium battery factory opened Tuesday"
         return f"<rss><channel><item><title>{title}</title><description>{summary}</description><link>{url}/article</link></item></channel></rss>".encode()
     ws.discovery.fetch = fetch
+    ws.test_episode.collect = lambda c, now: {
+        "id": c["id"], "title": c["title"], "url": c["url"],
+        "retrieved_on": now.date().isoformat(),
+        "excerpt": "Redwood opened its Nevada battery recycling facility. " + c["title"]}
     class RelatedWriter(Writer):
         def __call__(self, prompt):
             if prompt.startswith("Decide if these two"):
@@ -285,10 +289,10 @@ def test_invalid_numbered_review_retains_test_preview_but_prevents_adoption(tmp_
             if schema == EXPANSION_RESPONSE_SCHEMA:
                 assert self.reviews == 0, "Unvalidated findings cannot trigger a rewrite"
                 self.repairs += 1
-                return json.dumps({"addition":" ".join(f"new{i}" for i in range(179))})
+                return json.dumps({"addition":" ".join(f"new{i}" for i in range(309))})
             if schema == SCRIPT_RESPONSE_SCHEMA:
                 assert not prompt.startswith("Revise")
-                return json.dumps({"transcript":" ".join(f"word{i}" for i in range(520)),
+                return json.dumps({"transcript":" ".join(f"word{i}" for i in range(640)),
                     "cold_open":"Welcome.", "description":"Report.", "image_prompt":"Blueprint"})
             self.reviews += 1
             if truncated:
@@ -307,7 +311,7 @@ def test_invalid_numbered_review_retains_test_preview_but_prevents_adoption(tmp_
     assert not ws.store.list()
     package = json.loads(job["result"])
     assert package["review"] == "attention"
-    assert package["script"]["word_count"] == 700
+    assert package["script"]["word_count"] == 950
     assert package["passes"][-1]["digest"] == fingerprint(package["script"])
     assert any(f["severity"] == "blocking" for f in package["passes"][-1]["findings"])
     assert ("Verification incomplete (model output truncated)" if truncated
@@ -329,8 +333,8 @@ def saved_attention_draft(ws):
     original = ws.test_episode.records()[0]
     package = json.loads(original["result"])
     script = package["script"]
-    script["transcript"] = "Unsupported detail. " + " ".join(f"word{i}" for i in range(697))
-    script.update(word_count=700, estimated_runtime_minutes=5.0)
+    script["transcript"] = "Unsupported detail. " + " ".join(f"word{i}" for i in range(947))
+    script.update(word_count=950, estimated_runtime_minutes=5.0)
     package["review"] = "attention"
     package["passes"] = [{"digest": fingerprint(script), "findings": [{
         "quote": "Unsupported detail.", "reason": "Unsupported.", "severity": "blocking"}]}]
