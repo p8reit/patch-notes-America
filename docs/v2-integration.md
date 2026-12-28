@@ -42,3 +42,22 @@ edits the source checkout or overwrites an existing archive.
    Verify data paths before cutover. Never start two workers on the same data.
 5. Record the validated commit and install from that one revision. Qualify
    the two underlength drafts on copies before retrying live jobs.
+
+## Install a pinned validation copy
+
+Use Linux or WSL with Python 3.12 and venv, Git, Node, FFmpeg and ffprobe.
+Run from a full integration clone. Choose a new directory outside all Studio
+checkouts and production mounts. The script uses only committed files, installs
+Python dependencies from the configured package index, and starts no services.
+
+```bash
+revision=$(git rev-parse HEAD)
+bash scripts/stage-studio-v2.sh "$revision" "$HOME/studio-validation-$revision"
+```
+
+The new directory contains source, a virtual environment, resolved package
+versions and, after successful tests, offline-tested-commit.txt. Exit 3 after
+preflight means Story Desk source is incomplete. Keep the existing installation
+in place. Even exit 0 covers only offline tests and source presence. Review
+the launch command, data mounts and human checkpoints before any live run.
+Use another new directory for retries. No rollback of Studio is needed.
