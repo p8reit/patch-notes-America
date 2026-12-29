@@ -275,3 +275,11 @@ After checking that the source is idle and stopping it cleanly, use
 `python3 -m scripts.stage_33342f7 --evidence --stage` for a fresh backup and
 rehearsal before starting candidate fef2438. Never run two Studio candidates
 against the same data. If already running 3ea422a, do not use this cutover.
+
+The live idle check and offline rehearsal allow an existing queued writing
+job more than 15 minutes in the future. This cutover buffer never changes
+the scheduler. Running, overdue and imminent work still block staging.
+The rehearsal checks that reconciliation on the disposable copy leaves
+scheduled jobs unchanged. A scheduled job can run normally when due after
+startup. Recheck readiness just before shutdown. Do not interrupt feedback
+or verification to install an update.

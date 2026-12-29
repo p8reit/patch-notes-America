@@ -9,6 +9,7 @@ import shutil
 import sqlite3
 import tarfile
 import tempfile
+from time import time
 
 
 def check_writing(workspace):
@@ -17,11 +18,18 @@ def check_writing(workspace):
     from app.editorial_scheduler import WritingQueue
 
     queue = WritingQueue(workspace.queue.path, workspace.store, SimpleNamespace(model="simulation"))
-    with queue.transaction() as conn:
-        pending = conn.execute("SELECT count(*) FROM writing_job WHERE status IN ('queued','running')").fetchone()[0]
+    def scheduled():
+        with queue.transaction() as conn:
+            return [tuple(row) for row in conn.execute(
+                "SELECT * FROM writing_job WHERE status IN ('queued','running') ORDER BY id")]
+
+    before = scheduled()
     new = queue.reconcile()
-    print(f"Writing jobs pending: {pending}, newly eligible on startup: {new}")
-    if pending or new:
+    with queue.transaction() as conn:
+        pending = conn.execute("SELECT count(*) FROM writing_job WHERE status='running' OR "
+                               "(status='queued' AND due<=?)", (time() + 900,)).fetchone()[0]
+    print(f"Writing jobs active or due soon: {pending}, newly eligible on startup: {new}")
+    if pending or new or scheduled() != before:
         raise ValueError("Review scheduled writing before starting Studio")
 
 
@@ -71,6 +79,10 @@ def rehearse(folder, root):
                           resumable_jobs=resume), indent=2))
     if enabled or pending or resume:
         raise ValueError("Keep Studio stopped. Review render policy and pending work.")
+    for name in ("feedback", "verification"):
+        with closing(sqlite3.connect((editorial / f"{name}.sqlite3").resolve().as_uri() + "?mode=ro", uri=True)) as db:
+            if db.execute(f"SELECT 1 FROM {name}_job WHERE status IN ('running','queued')").fetchone():
+                raise ValueError(f"Review outstanding {name} work before starting Studio")
     for key in ("data", "output", "config", "episodes"):
         os.environ[key.upper() + "_DIR"] = str(root / key)
     from app.editorial_integrated import create_app

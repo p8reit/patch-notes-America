@@ -24,18 +24,24 @@ def test_stopped_candidate_plan(tmp_path):
         prep.plan(old, tmp_path, "image-id")
 
 
-def test_enabled_policy_can_admit_unwritten_research(tmp_path):
+def test_enabled_policy_can_admit_unwritten_research(tmp_path, monkeypatch):
     from app.editorial_workspace import Workspace
     from app.editorial_workflow import Stage
 
     ws = Workspace(tmp_path)
     ws.queue.configure(True, [0, 2, 4], "04:00", 25)
+    monkeypatch.setattr("scripts.rehearse_studio.time", lambda: 0)
     check_writing(ws)
     key = ws.store.create("Test")[0]["id"]
     _, state, _ = ws.store.revise(key, Stage.RESEARCH, {"claims": []}, 0)
     ws.store.approve(key, Stage.RESEARCH, state.current(Stage.RESEARCH), "editor", 1)
     with pytest.raises(ValueError, match="scheduled writing"):
         check_writing(ws)
+    before = ws.queue.list()
+    check_writing(ws)
+    assert ws.queue.list() == before
+    with ws.queue.transaction() as conn:
+        conn.execute("UPDATE writing_job SET due=900")
     with pytest.raises(ValueError, match="scheduled writing"):
         check_writing(ws)
 

@@ -1,6 +1,8 @@
 """Read-only point-in-time check inside the running TowerDoom Studio container."""
 import json
 import sqlite3
+from time import time
+from datetime import datetime, timezone
 from contextlib import closing
 from pathlib import Path
 from urllib.request import urlopen
@@ -22,8 +24,17 @@ def inspect_workers(root):
     for name, table in TABLES.items():
         uri = (root / f"{name}.sqlite3").as_uri() + "?mode=ro"
         with closing(sqlite3.connect(uri, uri=True)) as db:
-            fields = "episode, revision" if name == "verification" else "count(*)"
-            group = "" if name == "verification" else " GROUP BY status"
+            if name == "writing":
+                for status, due in db.execute(
+                        "SELECT status, due FROM writing_job WHERE status IN ('queued','running')"):
+                    if status == "queued" and due > time() + 900:
+                        print("Scheduled writing preserved", datetime.fromtimestamp(due, timezone.utc))
+                    else:
+                        busy.append((table, status, due))
+                continue
+            fields = {"verification": "episode, revision", "feedback": "episode, stage"}.get(name)
+            group = "" if fields else " GROUP BY status"
+            fields = fields or "count(*)"
             for row in db.execute(f"SELECT status, {fields} FROM {table} "
                                   f"WHERE status IN ({placeholders}){group}", BUSY):
                 busy.append((table, *row))
