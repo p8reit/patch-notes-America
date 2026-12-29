@@ -82,3 +82,34 @@ The report uses the input word count and includes five 250 ms gaps in each
 duration. Count errors or repetitions invalidate the rate estimate. Matched
 seeds and server defaults help compare references but cannot guarantee exact
 GPU reproducibility or predict the production master's final duration.
+
+## Apply the Wade Mercer audition decision on TowerDoom
+
+The producer selected B, the 19.11-second Studio reference. The 174-word
+audition measured 176.9 WPM. Keep the existing writing policy until a longer
+production-style trial confirms cadence. Voice selection grants no script or
+release approval.
+
+Use the full reference_sha256 values from the audition report for A (previous
+Chatterbox reference) and B (Studio reference). Keep the report outside Git.
+Run as the WSL checkout owner, with all renders and voice edits on hold.
+The queue checks are snapshots. They do not lock other clients. Confirm
+Chatterbox still mounts patch-notes-America/data/voices at /voices and that
+the Studio data root is patch-notes-v2-acceptance/data before applying.
+
+```bash
+python3 scripts/select_studio_voice.py "$A" "$B"
+python3 scripts/select_studio_voice.py "$A" "$B" --action install-b
+```
+
+The first command only checks the files. The second checks both hashes,
+backs up the originals under ~/patch-notes-backups/<host-id>/<B-hash>/,
+and atomically replaces only the Chatterbox reference with the Studio bytes.
+It preserves file ownership and mode. If permissions fail, inspect ownership
+before retrying. Confirm the hash inside the running Chatterbox container
+before using the voice. This is a one-time copy. Future Studio voice uploads
+still require a comparison against the separate Chatterbox mount.
+
+For rollback while idle, set the same A and B values and run
+`python3 scripts/select_studio_voice.py "$A" "$B" --action restore-a`.
+Confirm Chatterbox sees A. Studio remains on B, as before installation.
