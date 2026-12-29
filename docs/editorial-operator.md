@@ -29,3 +29,11 @@ There is no internet research automation yet.
 The browser integration needs a trusted operator identity and mutation
 protection; do not expose unauthenticated approval endpoints. No existing
 application routes, deployment configuration or credential handling changed.
+
+### Feedback on 25-minute scripts
+
+Request focused edits to narration, cold open or description. One request can
+edit up to eight passages with 350 replacement words total. Edit image direction
+separately. Review the entire resulting revision and its fresh checks before
+human approval. A truncated response saves no partial revision. A failed
+feedback request and an existing verification result can coexist.

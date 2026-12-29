@@ -63,3 +63,32 @@ def test_verification_not_reused_after_edit(tmp_path):
     ws.store.revise(key,Stage.SCRIPT,{"transcript":"Another revision"},3)
     with pytest.raises(ValueError,match="verification"):
         ws.apply(approval(ws,key))
+
+
+@pytest.mark.parametrize("truncate", [False, True])
+def test_long_feedback_atomic_passage_edits(tmp_path, truncate):
+    ws, key = prepared(tmp_path)
+    script = dict(ws.store.get(key)[2]["script"], target_minutes=25,
+                  transcript="Repeated sentence. Keep this. Repeated sentence.",
+                  verification_corrected=True)
+    ws.store.revise(key, Stage.SCRIPT, script, 3)
+
+    def structured(prompt, schema):
+        assert "edits" in schema["properties"]
+        if truncate:
+            raise ValueError("Local model output incomplete (length limit, eval_count=8192)")
+        return json.dumps({"edits": [{"passage_id": "p3", "replacement": "New ending."}]})
+
+    ws.feedback.writer.structured = structured
+    ws.feedback.enqueue(key, 4, Stage.SCRIPT, "Replace the second repetition")
+    assert ws.feedback.tick()
+    episode, state, data = ws.store.get(key)
+    assert not state.approved(Stage.SCRIPT)
+    if truncate:
+        assert episode["version"] == 4
+        assert data["script"] == script
+        assert ws.feedback.records(key)[0]["status"] == "failed"
+    else:
+        assert episode["version"] == 5
+        assert data["script"]["transcript"] == "Repeated sentence. Keep this. New ending."
+        assert "verification_corrected" not in data["script"]
