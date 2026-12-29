@@ -148,3 +148,8 @@ def test_review_update_targets_running_generation(monkeypatch, tmp_path):
     step.stage(True, progress=True)
     assert calls[-2:] == [current, (tmp_path, current, "progress",
                                     "patch-notes-studio-v2-candidate-3ea422a")]
+    responses["image", "inspect", "patch-notes-studio-v2:qualification-fef2438"] = (
+        '[{"Id":"evidence","Config":{}}]')
+    step.stage(True, evidence=True)
+    assert calls[-2:] == [current, (tmp_path, current, "evidence",
+                                    "patch-notes-studio-v2-candidate-fef2438")]

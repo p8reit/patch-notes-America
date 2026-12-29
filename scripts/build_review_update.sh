@@ -9,8 +9,11 @@ revision=2337bd6
 if [[ ${1:-} == --progress ]]; then
     base=2337bd6
     revision=3ea422a
+elif [[ ${1:-} == --evidence ]]; then
+    base=2337bd6
+    revision=fef2438
 elif (( $# )); then
-    echo 'Expected --progress or no arguments' >&2
+    echo 'Expected --progress, --evidence or no arguments' >&2
     exit 2
 fi
 git archive "$revision" app | tar -x -C "$tmp"
@@ -25,12 +28,24 @@ from app.editorial_long_draft import MAX_ATTEMPTS
 assert MAX_ATTEMPTS == 3 and any(r.path == "/stories" for r in create_app().routes)
 print("Review update image check passed")
 '
-if [[ $revision == 3ea422a ]]; then
+if [[ $base == 2337bd6 ]]; then
     sudo docker run --rm --network none "$image" python -c '
 from app.editorial_verification_worker import VerificationWorker
 from pathlib import Path
 assert callable(VerificationWorker.progress)
 assert "verificationProgress" in Path("/app/app/static/script.js").read_text()
 print("Verification progress image check passed")
+'
+fi
+if [[ $revision == fef2438 ]]; then
+    sudo docker run --rm --network none "$image" python -c '
+from app.editorial_verification import review_schema
+from pathlib import Path
+items = review_schema({"p1": {}}, {"e1": {}})["properties"]["findings"]["items"]
+ordinary, conflict = items["anyOf"]
+assert "contradiction" not in ordinary["properties"]["kind"]["enum"]
+assert conflict["properties"]["evidence_ref"]["enum"] == ["e1"]
+assert "escapeText(c.reason)" in Path("/app/app/static/script.js").read_text()
+print("Evidence and failure message checks passed")
 '
 fi

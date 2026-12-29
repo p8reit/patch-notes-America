@@ -267,3 +267,11 @@ contradictions and other findings. A contradiction requires a supplied ID.
 Studio independently checks responses and keeps invalid reviews ineligible
 for approval. Script Desk maps known failures to fixed explanations and
 does not show raw exception text. Live model qualification is still required.
+
+To upgrade directly from candidate 2337bd6, build with
+`bash scripts/build_review_update.sh --evidence` and inspect with
+`python3 -m scripts.stage_33342f7 --evidence`. This image includes progress.
+After checking that the source is idle and stopping it cleanly, use
+`python3 -m scripts.stage_33342f7 --evidence --stage` for a fresh backup and
+rehearsal before starting candidate fef2438. Never run two Studio candidates
+against the same data. If already running 3ea422a, do not use this cutover.
