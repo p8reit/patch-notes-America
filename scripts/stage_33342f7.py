@@ -10,30 +10,40 @@ TARGET = "patch-notes-studio-v2-candidate-33342f7"
 IMAGE = "patch-notes-studio-v2:qualification-33342f7"
 
 
-def stage(cold=False):
+def stage(cold=False, *, review_update=False):
+    source_name, target, image_ref = SOURCE, TARGET, IMAGE
+    if review_update:
+        source_name = TARGET
+        target = "patch-notes-studio-v2-candidate-2337bd6"
+        image_ref = "patch-notes-studio-v2:qualification-2337bd6"
+        previous, = json.loads(prep.docker("inspect", SOURCE))
+        if previous["State"]["Status"] != "exited":
+            raise ValueError("Previous candidate must remain stopped")
     root = Path.home() / "repos/patch-notes-v2-acceptance"
-    original, source = json.loads(prep.docker("inspect", backup.APP, SOURCE))
+    original, source = json.loads(prep.docker("inspect", backup.APP, source_name))
     if original["State"]["Status"] != "exited":
         raise ValueError("Original Studio must remain stopped")
     if source["HostConfig"]["RestartPolicy"]["Name"] != "no":
         raise ValueError("Review candidate restart policy")
-    if TARGET in prep.docker("ps", "-a", "--format", "{{.Names}}").decode().splitlines():
+    if target in prep.docker("ps", "-a", "--format", "{{.Names}}").decode().splitlines():
         raise ValueError("Target already exists. Inspect it before proceeding.")
-    image, = json.loads(prep.docker("image", "inspect", IMAGE))
+    image, = json.loads(prep.docker("image", "inspect", image_ref))
     if not prep.default_process(image["Config"]) or image["Id"] == source["Image"]:
         raise ValueError("Unexpected replacement image")
-    snapshot = backup.inspect_app(root, cold, SOURCE)
+    snapshot = backup.inspect_app(root, cold, source_name)
     if snapshot["container"] != source["Id"]:
         raise ValueError("Source changed during inspection")
     print(json.dumps(snapshot, indent=2))
     if not cold:
         print("Inspection only. No backup created.")
         return
-    folder = backup.backup(root, Path.home() / "patch-notes-backups", SOURCE)
-    prep.prepare(folder, SOURCE, image["Id"], TARGET)
+    folder = backup.backup(root, Path.home() / "patch-notes-backups", source_name)
+    prep.prepare(folder, source_name, image["Id"], target)
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--stage", action="store_true", help="Require stopped source and create a verified backup and stopped candidate")
-    stage(parser.parse_args().stage)
+    parser.add_argument("--review-update", action="store_true", help="Stage 2337bd6 from 33342f7")
+    args = parser.parse_args()
+    stage(args.stage, review_update=args.review_update)

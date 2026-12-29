@@ -110,3 +110,28 @@ def test_stage_current_candidate(monkeypatch, tmp_path):
     old["State"]["Status"] = "running"
     with pytest.raises(ValueError, match="remain stopped"):
         step.stage(True)
+
+
+def test_review_update_targets_running_generation(monkeypatch, tmp_path):
+    from scripts import stage_33342f7 as step
+
+    responses = {
+        ("inspect", step.SOURCE): '[{"State":{"Status":"exited"}}]',
+        ("inspect", step.backup.APP, step.TARGET): (
+            '[{"State":{"Status":"exited"}},{"Id":"current","Image":"old",'
+            '"HostConfig":{"RestartPolicy":{"Name":"no"}}}]'),
+        ("ps", "-a", "--format", "{{.Names}}"): b"",
+        ("image", "inspect", "patch-notes-studio-v2:qualification-2337bd6"):
+            '[{"Id":"replacement","Config":{}}]',
+    }
+    calls = []
+    monkeypatch.setattr(prep, "docker", lambda *args: responses[args])
+    monkeypatch.setattr(step.backup, "inspect_app", lambda *args: {"container": "current"})
+    monkeypatch.setattr(step.backup, "backup", lambda root, dest, name: calls.append(name) or tmp_path)
+    monkeypatch.setattr(prep, "prepare", lambda *args: calls.append(args))
+    step.stage(True, review_update=True)
+    assert calls == [step.TARGET, (tmp_path, step.TARGET, "replacement",
+                                   "patch-notes-studio-v2-candidate-2337bd6")]
+    responses["inspect", step.SOURCE] = '[{"State":{"Status":"running"}}]'
+    with pytest.raises(ValueError, match="Previous candidate"):
+        step.stage(True, review_update=True)

@@ -232,3 +232,10 @@ sets of IDs. Both requests retain the original context and evidence. Each
 gets one attempt. An invalid response fails verification without saving a
 partial revision. A valid report still requires human review for repetition,
 source attribution and length. The next live run must confirm model behavior.
+
+On TowerDoom run `bash scripts/build_review_update.sh`, then
+`python3 -m scripts.stage_33342f7 --review-update` for inspection.
+Check live readiness against candidate 33342f7 before stopping it. Only
+after a clean stop run `python3 -m scripts.stage_33342f7 --review-update --stage`
+to back up that candidate and prepare 2337bd6. Keep both older containers
+stopped when using the replacement. No helper starts Studio.
