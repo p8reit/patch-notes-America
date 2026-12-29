@@ -179,3 +179,19 @@ def test_wade_deep_dive_target_counts_open_once_and_preserves_other_rates():
     assert speaking_rate(dict(plan, target_minutes=40), POLICY) == 166
     assert speaking_rate(dict(plan, host="Guest"), POLICY) == 140
     assert speaking_rate(plan, {"host_words_per_minute": {"Wade Mercer": 180}}) == 180
+
+
+def test_spoken_source_tags_and_markdown_are_blockers_without_mutating_text():
+    tag = "[0123456789abcdef01234567]"
+    draft = {"cold_open": "Can we *make* plastic?", "transcript": f"An **example**. {tag} Again. {tag}"}
+    original = draft.copy()
+    findings = quality_findings(draft, POLICY)
+    assert draft == original
+    assert [f["quote"] for f in findings] == ["*make*", tag, "**example**"]
+    assert all(f["severity"] == "blocking" for f in findings)
+    assert "Found 2 in the narration" in findings[1]["reason"]
+
+
+def test_numeric_brackets_and_arithmetic_are_not_source_tags():
+    assert not quality_findings({"transcript": "See [2025]. Calculate 2 * 3 * 4.",
+                                 "description": "[0123456789abcdef01234567]"}, POLICY)

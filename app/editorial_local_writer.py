@@ -171,6 +171,7 @@ def draft_script(title, research, writer, model, minutes, research_digest, *, pr
         "and legal arguments explicitly; do not invent dates, platforms, quotations, consequences or motives. "
         "Explain uncertainty instead of presenting it as fact. Maintain neutral framing, not loaded choices. "
         "Never add website URLs, social handles, hashtags or unapproved promotional destinations. "
+        "Use plain spoken attribution. Never include source IDs, citation brackets or asterisks. "
         "No speaker tags, Markdown or stage directions. Return JSON with transcript, cold_open, "
         f"description and image_prompt strings. The separate cold_open is at most {open_limit} words and must "
         "not be repeated in the transcript. Start the transcript with new material. Include one brief, "

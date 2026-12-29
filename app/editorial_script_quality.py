@@ -6,6 +6,8 @@ from math import ceil, floor
 DURATION_TOLERANCE_PERCENT = 15
 WADE_FIVE_MINUTE_TOLERANCE_PERCENT = 3
 REPEATED_WORDS = 12
+SOURCE_TAG = re.compile(r"\[\s*[0-9a-fA-F]{24}\s*\]")
+SPOKEN_EMPHASIS = re.compile(r"(?<![\w*])(\*{1,2})[^\W\d_][^*\n]{0,99}(?<!\s)\1(?![\w*])")
 WEB_ADDRESS = re.compile(
     r"(?i)\b(?:https?://[^\s<>]+|www\.[^\s<>]+|"
     r"(?:[a-z0-9-]+\.)+(?:com|org|net|io|gov|edu|co\.uk|ai)\b)"
@@ -93,6 +95,16 @@ def quality_findings(script, policy):
     max_open = int(policy.get("cold_open_max_seconds", 25) * wpm / 60)
     if len(cold_open.split()) > max_open:
         add(cold_open, f"Cold open exceeds {max_open} words (estimated 25-second limit). Shorten it.")
+
+    for label, text in (("cold open", cold_open), ("narration", transcript)):
+        # Group repeated artifacts to avoid flooding verification with identical IDs.
+        for pattern, instruction in (
+            (SOURCE_TAG, "Remove bracketed source IDs and attribute claims in spoken language."),
+            (SPOKEN_EMPHASIS, "Remove Markdown emphasis and keep the spoken words."),
+        ):
+            matches = list(pattern.finditer(text))
+            if matches:
+                add(matches[0].group(), f"{instruction} Found {len(matches)} in the {label}.")
 
     ts, cs = spans(transcript), spans(cold_open)
     tt = [m.group().casefold().replace("’", "'") for m in ts]
