@@ -257,3 +257,13 @@ before stopping it. Only after a clean stop run
 `python3 -m scripts.stage_33342f7 --progress --stage` for a fresh backup and
 offline rehearsal. Start candidate 3ea422a only after staging succeeds and
 keep all older Studio containers stopped.
+
+## Contradiction evidence checks
+
+Attempt four stopped on revision 2 because the reviewer supplied no valid
+evidence ID for a contradiction. This is an invalid review, not an established
+factual error. The local model now receives separate permitted outputs for
+contradictions and other findings. A contradiction requires a supplied ID.
+Studio independently checks responses and keeps invalid reviews ineligible
+for approval. Script Desk maps known failures to fixed explanations and
+does not show raw exception text. Live model qualification is still required.

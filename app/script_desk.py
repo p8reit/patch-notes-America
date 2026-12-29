@@ -54,7 +54,22 @@ def _review(ws: Workspace, key: str, rev, research_digest: str) -> dict:
     if row["status"] == "running":
         live = ws.verification.progress(key, rev.number)
         return {"status": "running", **({"progress": live} if live else {})}
-    if row["status"] in ("failed", "interrupted"):
+    if row["status"] == "failed":
+        # Only expose fixed descriptions. Exceptions can contain private model input.
+        detail = row.get("detail") or ""
+        if "contradiction requires a supplied evidence passage ID" in detail:
+            reason = ("The reviewer flagged a possible contradiction without a valid source "
+                      "passage. Studio could not confirm the conflict.")
+        elif "Quoted script sentence belongs to another passage" in detail:
+            reason = "The reviewer linked a quotation to the wrong script passage."
+        elif detail.startswith("Long draft"):
+            reason = "Studio could not finish expanding the draft to the requested length."
+        elif "Ollama" in detail:
+            reason = "The local model request failed. Check Ollama before retrying."
+        else:
+            reason = "The review did not finish. Studio has no valid report for this revision."
+        return {"status": "failed", "reason": reason}
+    if row["status"] == "interrupted":
         return {"status": row["status"]}
     try:
         report = json.loads(row["report"])

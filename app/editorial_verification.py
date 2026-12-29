@@ -261,9 +261,20 @@ def evidence_matches(passages: dict, evidence: dict) -> dict[str, list[str]]:
 def review_schema(passages: dict, evidence: dict) -> dict:
     """Let the structured decoder constrain IDs; still validate locally."""
     schema = deepcopy(PASSAGE_FINDINGS_SCHEMA)
-    fields = schema["properties"]["findings"]["items"]["properties"]
+    findings = schema["properties"]["findings"]
+    ordinary = findings["items"]
+    fields = ordinary["properties"]
+    fields["kind"]["enum"] = [kind for kind in FINDING_KINDS if kind != "contradiction"]
     fields["passage_id"]["enum"] = list(passages)
     fields["evidence_ref"]["enum"] = ["", *evidence]
+    if evidence:
+        # Keep kind first so the local decoder can select a branch before
+        # generating the citation. A contradiction cannot cite an empty ID.
+        ordinary["properties"] = {"kind": fields["kind"], **fields}
+        conflict = deepcopy(ordinary)
+        conflict["properties"]["kind"]["enum"] = ["contradiction"]
+        conflict["properties"]["evidence_ref"]["enum"] = list(evidence)
+        findings["items"] = {"anyOf": [ordinary, conflict]}
     return schema
 
 
@@ -575,7 +586,9 @@ def review_script(research, script, writer, *, preview=False, batched=False):
         "Return JSON findings with passage_id (an existing key from passages, such as p1), "
         "a non-empty specific reason, kind, severity and evidence_ref. "
         "A contradiction must identify an actual incompatible statement in the supplied evidence; "
-        "select its existing short evidence_ref from the numbered evidence map (such as e1). "
+        "Select the exact evidence_ref from the numbered evidence map. A missing source is "
+        "not a contradiction. If no supplied passage conflicts, use unsupported only when "
+        "the factual claim lacks support. Never pick an unrelated reference. "
         "The application supplies the exact evidence text; do not copy evidence quotations into the response. "
         "Equivalent numerical expressions are not contradictions; distinguish a rounded figure from an "
         "incorrect figure: for example, about 123 million and 123.4 million can agree, "

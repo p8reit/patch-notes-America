@@ -149,3 +149,21 @@ def test_live_review_is_scoped_and_cleared(tmp_path):
     assert snapshots[0]["elapsed"] >= snapshots[0]["sinceUpdate"] >= 0
     assert ws.verification.progress(saved["episode"], saved["revision"]) is None
     assert "progress" not in c.get(state).json()["check"]
+
+
+def test_failure_explains_missing_evidence_without_exposing_exception(tmp_path):
+    c, ws, path = prepare(tmp_path)
+    url = path + "/state"
+    assert post(c, path, c.get(url).json(), "write", minutes=25).is_success
+    assert ws.queue.run_once()
+
+    class InvalidReview(ScriptWriter):
+        def __call__(self, prompt):
+            raise ValueError("Verification contradiction requires a supplied evidence passage ID PRIVATE")
+
+    ws.verification.writer = InvalidReview()
+    assert ws.verification.tick()
+    state = c.get(url).json()
+    assert "valid source passage" in state["check"]["reason"]
+    assert "PRIVATE" not in json.dumps(state)
+    assert post(c, path, state, "approve", confirmed=True, autoRender=False).status_code == 409

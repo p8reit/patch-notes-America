@@ -183,6 +183,7 @@ function review(){
       <p>This checks consistency with the research. Review the evidence and read the full script.</p>`;
     if(c.passes>1)html+='<p>Studio made corrections. Compare the saved text under Changes.</p>';
   }
+  if(c.status==='failed'&&c.reason)html+='<p class="warn">'+escapeText(c.reason)+'</p>';
   if(['failed','interrupted'].includes(c.status))html+='<p>The draft is safe. Retry verification on the saved revision.</p><button id="retryCheck">Retry verification</button>';
   if(!data.pending&&['pending','running'].includes(c.status))
     html+='<div id="verificationProgress">'+verificationProgress(c)+'</div>';

@@ -125,7 +125,12 @@ def test_contradiction_must_anchor_both_script_and_evidence(ref, source, quote):
             data = json.loads(prompt.split("INPUT JSON:\n",1)[1])
             assert data["evidence"][ref] == {"source": source, "text": quote}
             assert "excerpt" not in data["research"]["source_excerpts"][0]
-            fields = schema["properties"]["findings"]["items"]["properties"]
+            ordinary, conflict = schema["properties"]["findings"]["items"]["anyOf"]
+            fields = ordinary["properties"]
+            assert "contradiction" not in fields["kind"]["enum"]
+            assert conflict["properties"]["kind"]["enum"] == ["contradiction"]
+            assert conflict["properties"]["evidence_ref"]["enum"] == ["e1", "e2"]
+            assert "evidence_ref" in conflict["required"]
             assert fields["evidence_ref"]["enum"] == ["", "e1", "e2"]
             assert "evidence_quote" not in fields
             return json.dumps({"findings":[finding(kind="contradiction", severity="advisory",
@@ -781,3 +786,28 @@ def test_unrelated_duration_statistic_blocks_even_when_model_returns_clean(amoun
     assert findings[0]["quote"] == doc["cold_open"]
     research["source_excerpts"][0]["excerpt"] += " It measured 180 minutes of use."
     assert evidence_number_findings(research, doc) == []
+
+
+def test_no_contradiction_option_without_evidence():
+    from app.editorial_verification import review_schema
+    fields = review_schema({"p1": {}}, {})["properties"]["findings"]["items"]["properties"]
+    assert fields["evidence_ref"]["enum"] == [""]
+    assert "contradiction" not in fields["kind"]["enum"]
+
+
+def test_retry_requires_real_source_for_contradiction():
+    class Reviewer:
+        calls = 0
+
+        def structured(self, prompt, schema):
+            self.calls += 1
+            branches = schema["properties"]["findings"]["items"]["anyOf"]
+            assert all("p1" in branch["properties"]["passage_id"]["enum"] for branch in branches)
+            ref = "" if self.calls == 1 else "e1"
+            return json.dumps({"findings": [finding(kind="contradiction", evidence_ref=ref)]})
+
+    reviewer = Reviewer()
+    result = review_script(RESEARCH, {"transcript": "There were 90 million units."},
+                           reviewer, batched=True)
+    assert reviewer.calls == 2 and result[0]["severity"] == "blocking"
+    assert "[Evidence e1" in result[0]["reason"]
