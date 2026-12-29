@@ -51,3 +51,34 @@ preflight means Story Desk source is incomplete. Keep the existing installation
 in place. Even exit 0 covers only offline tests and source presence. Review
 the launch command, data mounts and human checkpoints before any live run.
 Use another new directory for retries. No rollback of Studio is needed.
+
+## Optional TowerDoom voice comparison
+
+Run only during an approved audition window with other inference paused.
+The queue check is a snapshot. The diagnostic shares GPU 0 and cannot reserve
+it against other processes. Keep production on hold. Use the existing local
+Chatterbox image and populated model volume. If offline startup fails, check
+the cache, available VRAM and image version before retrying.
+
+From the integration checkout, set HOST_ID to the selected host's directory
+name and supply both paths in the desired order. Docker needs sudo access.
+
+```bash
+bash scripts/compare-voices.sh --render \
+  "$HOME/repos/patch-notes-America/data/voices/${HOST_ID:?}/reference.wav" \
+  "$HOME/repos/patch-notes-v2-acceptance/data/voices/$HOST_ID/reference.wav"
+```
+
+A is the first file and B is the second. The disposable container runs without
+network access and reads both references and the model cache read-only. Only
+its new results directory under /var/tmp is mounted writable. Keep it private.
+A complete run contains A.wav, B.wav, report.json and image.txt. Disregard
+partial runs. Select a reference only after listening for voice continuity,
+missing or repeated words, pacing, noise and clipped endings. Record the
+choice alongside the image ID and reference hash. This does not update any
+host profile, approve a script or publish an episode.
+
+The report uses the input word count and includes five 250 ms gaps in each
+duration. Count errors or repetitions invalidate the rate estimate. Matched
+seeds and server defaults help compare references but cannot guarantee exact
+GPU reproducibility or predict the production master's final duration.
