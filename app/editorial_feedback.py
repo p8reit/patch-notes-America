@@ -64,7 +64,7 @@ def revise_from_feedback(store, episode_id, version, stage, feedback, writer):
         draft["source_excerpts"]=sources
         draft["generation"]={"model":writer.model,"policy_version":load_policy()["version"]}
     elif stage==Stage.SCRIPT:
-        if current.get("target_minutes") == 25:
+        if current.get("target_minutes") == 25 and callable(getattr(writer, "structured", None)):
             draft = revise_long_script(payloads["research"], current, feedback, writer)
         else:
             draft = correct_script(payloads["research"], current, [{"editor_feedback": feedback}], writer)
