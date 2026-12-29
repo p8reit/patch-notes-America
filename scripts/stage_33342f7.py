@@ -10,12 +10,20 @@ TARGET = "patch-notes-studio-v2-candidate-33342f7"
 IMAGE = "patch-notes-studio-v2:qualification-33342f7"
 
 
-def stage(cold=False, *, review_update=False):
+def stage(cold=False, *, review_update=False, progress=False):
     source_name, target, image_ref = SOURCE, TARGET, IMAGE
-    if review_update:
+    if progress:
+        source_name = "patch-notes-studio-v2-candidate-2337bd6"
+        target = "patch-notes-studio-v2-candidate-3ea422a"
+        image_ref = "patch-notes-studio-v2:qualification-3ea422a"
+        prior, = json.loads(prep.docker("inspect", TARGET))
+        if prior["State"]["Status"] != "exited":
+            raise ValueError("Candidate 33342f7 must remain stopped")
+    elif review_update:
         source_name = TARGET
         target = "patch-notes-studio-v2-candidate-2337bd6"
         image_ref = "patch-notes-studio-v2:qualification-2337bd6"
+    if review_update or progress:
         previous, = json.loads(prep.docker("inspect", SOURCE))
         if previous["State"]["Status"] != "exited":
             raise ValueError("Previous candidate must remain stopped")
@@ -44,6 +52,8 @@ def stage(cold=False, *, review_update=False):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--stage", action="store_true", help="Require stopped source and create a verified backup and stopped candidate")
-    parser.add_argument("--review-update", action="store_true", help="Stage 2337bd6 from 33342f7")
+    updates = parser.add_mutually_exclusive_group()
+    updates.add_argument("--progress", action="store_true", help="Stage 3ea422a from 2337bd6")
+    updates.add_argument("--review-update", action="store_true", help="Stage 2337bd6 from 33342f7")
     args = parser.parse_args()
-    stage(args.stage, review_update=args.review_update)
+    stage(args.stage, review_update=args.review_update, progress=args.progress)

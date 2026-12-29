@@ -4,10 +4,19 @@ set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
 tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT
-git archive 2337bd6 app | tar -x -C "$tmp"
-sudo docker image inspect patch-notes-studio-v2:qualification-33342f7 >/dev/null
-image=patch-notes-studio-v2:qualification-2337bd6
-printf 'FROM patch-notes-studio-v2:qualification-33342f7\nCOPY app /app/app\n' |
+base=33342f7
+revision=2337bd6
+if [[ ${1:-} == --progress ]]; then
+    base=2337bd6
+    revision=3ea422a
+elif (( $# )); then
+    echo 'Expected --progress or no arguments' >&2
+    exit 2
+fi
+git archive "$revision" app | tar -x -C "$tmp"
+sudo docker image inspect patch-notes-studio-v2:qualification-$base >/dev/null
+image=patch-notes-studio-v2:qualification-$revision
+printf 'FROM patch-notes-studio-v2:qualification-%s\nCOPY app /app/app\n' "$base" |
     sudo docker build --network=none -t "$image" -f - "$tmp"
 sudo docker run --rm --network none "$image" python -c '
 from app.editorial_integrated import create_app
@@ -16,3 +25,12 @@ from app.editorial_long_draft import MAX_ATTEMPTS
 assert MAX_ATTEMPTS == 3 and any(r.path == "/stories" for r in create_app().routes)
 print("Review update image check passed")
 '
+if [[ $revision == 3ea422a ]]; then
+    sudo docker run --rm --network none "$image" python -c '
+from app.editorial_verification_worker import VerificationWorker
+from pathlib import Path
+assert callable(VerificationWorker.progress)
+assert "verificationProgress" in Path("/app/app/static/script.js").read_text()
+print("Verification progress image check passed")
+'
+fi

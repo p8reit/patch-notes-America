@@ -249,3 +249,11 @@ groups belong to the current batch. Time since last update measures worker
 milestones, not model tokens or a timeout. The integrated worker keeps only
 the current revision's counters in memory. Reloading the page reads those
 counters again. Restarting Studio clears them. Approval rules are unchanged.
+
+Build with `bash scripts/build_review_update.sh --progress` from the local
+qualification-2337bd6 image. Inspect with `python3 -m scripts.stage_33342f7 --progress`.
+After verification finishes, use check_studio_idle.py inside candidate 2337bd6
+before stopping it. Only after a clean stop run
+`python3 -m scripts.stage_33342f7 --progress --stage` for a fresh backup and
+offline rehearsal. Start candidate 3ea422a only after staging succeeds and
+keep all older Studio containers stopped.

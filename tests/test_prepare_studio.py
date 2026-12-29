@@ -135,3 +135,16 @@ def test_review_update_targets_running_generation(monkeypatch, tmp_path):
     responses["inspect", step.SOURCE] = '[{"State":{"Status":"running"}}]'
     with pytest.raises(ValueError, match="Previous candidate"):
         step.stage(True, review_update=True)
+
+    responses["inspect", step.SOURCE] = '[{"State":{"Status":"exited"}}]'
+    responses["inspect", step.TARGET] = '[{"State":{"Status":"running"}}]'
+    with pytest.raises(ValueError, match="33342f7"):
+        step.stage(True, progress=True)
+    responses["inspect", step.TARGET] = '[{"State":{"Status":"exited"}}]'
+    current = "patch-notes-studio-v2-candidate-2337bd6"
+    responses["inspect", step.backup.APP, current] = responses["inspect", step.backup.APP, step.TARGET]
+    responses["image", "inspect", "patch-notes-studio-v2:qualification-3ea422a"] = (
+        '[{"Id":"progress","Config":{}}]')
+    step.stage(True, progress=True)
+    assert calls[-2:] == [current, (tmp_path, current, "progress",
+                                    "patch-notes-studio-v2-candidate-3ea422a")]
