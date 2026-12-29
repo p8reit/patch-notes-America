@@ -45,3 +45,43 @@ def test_docker_mount_spelling():
     expected = prep.mounts({"Mounts": [entry]})
     assert prep.mounts({"Mounts": [dict(entry, Mode="")]}) == expected
     assert prep.mounts({"Mounts": [dict(entry, RW=False)]}) != expected
+
+
+@pytest.mark.parametrize("config", [
+    {}, {"User": ""}, {"Entrypoint": None}, {"Entrypoint": [], "User": ""},
+])
+def test_unset_docker_process_fields(config):
+    assert prep.default_process(config)
+
+
+@pytest.mark.parametrize("config", [
+    None, {"Entrypoint": ["/custom"]}, {"User": "1000"}, {"Entrypoint": False},
+])
+def test_nondefault_or_invalid_process_fields(config):
+    assert not prep.default_process(config)
+
+
+def test_prepare_with_omitted_image_fields(tmp_path, monkeypatch):
+    import json
+
+    (tmp_path / "manifest.json").write_text('{"container":"old"}')
+    (tmp_path / "studio.tar").touch()
+    monkeypatch.setattr(prep, "inspect_app", lambda *_: {"container": "old"})
+    monkeypatch.setattr(prep, "plan", lambda *_: (["create"], b""))
+    monkeypatch.setattr(prep.subprocess, "run", lambda *a, **kw: None)
+    inspect = {"Config": {"Env": [], "Cmd": prep.COMMAND}, "Mounts": [],
+               "State": {"Status": "created"}, "Image": "image-id",
+               "HostConfig": {"PortBindings": prep.PORTS, "NetworkMode": prep.NETWORK}}
+    calls = []
+
+    def docker(*args, data=None):
+        calls.append(args[0])
+        if args[0] == "image":
+            return json.dumps([{"Config": {"User": ""}, "Id": "image-id"}])
+        if args[0] == "create":
+            return b"new"
+        return json.dumps([inspect])
+
+    monkeypatch.setattr(prep, "docker", docker)
+    prep.prepare(tmp_path)
+    assert calls == ["inspect", "image", "create", "inspect"]

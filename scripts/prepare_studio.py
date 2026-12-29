@@ -24,11 +24,18 @@ def mounts(container):
                    m.get("Propagation"), m.get("Mode") or "rw") for m in container["Mounts"])
 
 
+def default_process(config):
+    """Docker may omit unset process fields from inspect JSON."""
+    return (isinstance(config, dict)
+            and config.get("Entrypoint") in (None, [], "")
+            and config.get("User") in (None, ""))
+
+
 def plan(old, root, image):
     cfg = old["Config"]
     host = old["HostConfig"]
     if (old["State"]["Status"] != "exited" or old["State"]["ExitCode"] != 0
-            or cfg["Cmd"] != COMMAND or cfg["Entrypoint"] or cfg["User"]
+            or cfg["Cmd"] != COMMAND or not default_process(cfg)
             or host["PortBindings"] != PORTS or host["NetworkMode"] != NETWORK
             or host.get("ExtraHosts") or host.get("DeviceRequests") or host.get("Privileged")):
         raise ValueError("Unexpected runtime configuration. Keep the original stopped.")
@@ -60,7 +67,7 @@ def prepare(folder):
     old, = json.loads(docker("inspect", APP))
     image, = json.loads(docker("image", "inspect", IMAGE))
     args, data = plan(old, root, image["Id"])
-    if image["Config"]["Entrypoint"] or image["Config"]["User"]:
+    if not default_process(image.get("Config")):
         raise ValueError("Unexpected candidate image configuration")
     subprocess.run(["sudo", "docker", "run", "--rm", "-i", "--network", "none", "--mount",
            f"type=bind,src={folder.resolve()},dst=/backup,readonly", image["Id"], "python", "-"],
@@ -75,6 +82,7 @@ def prepare(folder):
     if mounts(new) != mounts(old):
         raise ValueError("Mount settings differ. Leave the candidate stopped.")
     if (new["State"]["Status"] != "created" or new["Image"] != image["Id"]
+            or not default_process(new.get("Config"))
             or new["Config"]["Cmd"] != COMMAND or new["HostConfig"]["PortBindings"] != PORTS
             or new["HostConfig"]["NetworkMode"] != NETWORK
             or not set(old["Config"]["Env"]).issubset(new["Config"]["Env"])):
