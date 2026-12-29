@@ -213,3 +213,35 @@ def test_retry_never_exceeds_overall_request_budget(tmp_path, monkeypatch):
         verification.verify_episode(store, key, 3, writer, "local")
     assert writer.additions == 24
     assert store.get(key) == original
+
+
+@pytest.mark.parametrize("bad", [None, "outside", "quote", "evidence"])
+def test_ambiguous_quote_rechecks_both_halves_with_context(bad):
+    quote = "This exact sentence is repeated across several parts of the narration."
+    script = {"transcript": "An unrelated first statement. " + " ".join([quote] * 3)}
+    calls = []
+
+    class Reviewer:
+        def structured(self, prompt, schema):
+            data = json.loads(prompt.split("INPUT JSON:\n")[1])
+            assert list(data["passages"]) == ["p1", "p2", "p3", "p4"]
+            ids = schema["properties"]["findings"]["items"]["properties"]["passage_id"]["enum"]
+            calls.append(ids)
+            item = dict(passage_id=ids[0], kind="unsupported", severity="blocking",
+                        evidence_ref="", reason="Check " + ids[0])
+            if len(calls) <= 2 or (len(calls) == 3 and bad == "quote"):
+                item["reason"] = f'The script says "{quote}"'
+            if len(calls) == 4 and bad == "outside":
+                item["passage_id"] = "p1"
+            if len(calls) == 4 and bad == "evidence":
+                item["evidence_ref"] = "invented"
+            return json.dumps({"findings": [item]})
+
+    if bad:
+        with pytest.raises(verification.InvalidVerificationResponse):
+            verification.review_script({}, script, Reviewer(), batched=True)
+        assert len(calls) == (3 if bad == "quote" else 4)
+    else:
+        result = verification.review_script({}, script, Reviewer(), batched=True)
+        assert calls[2:] == [["p1", "p2"], ["p3", "p4"]]
+        assert [f["reason"] for f in result[:2]] == ["Check p1", "Check p3"]

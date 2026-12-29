@@ -41,6 +41,10 @@ PASSAGE_FINDINGS_SCHEMA = {
 }
 
 
+class MisquotedPassage(ValueError):
+    """The cited sentence appears elsewhere in the script."""
+
+
 class InvalidVerificationResponse(ValueError):
     """The reviewer exhausted its bounded validation retry, not a verified defect."""
 
@@ -291,7 +295,7 @@ def parse_findings(raw, script, passages=None, evidence=None):
             if (cited and cited[1] not in passage["text"]
                     and any(cited[1] in field for field in fields)):
                 matches = [key for key, row in passages.items() if cited[1] in row["text"]]
-                raise ValueError(f"Quoted script sentence belongs to another passage, not {finding['passage_id']}; "
+                raise MisquotedPassage(f"Quoted script sentence belongs to another passage, not {finding['passage_id']}; "
                                  f"check candidate IDs {matches[:3]} and cite only the relevant claim")
             if kind == "contradiction":
                 # Python attaches the exact text; the model only selects its ID.
@@ -637,14 +641,15 @@ def review_script(research, script, writer, *, preview=False, batched=False):
             context = (f"Review part {index} of {len(batches)-1}. Only flag defects in these passages. "
                        "Do not infer missing context, CTA or conclusion from absent sections. ")
         for finding in _review_batch(writer, context + prefix, review_research, metadata,
-                                     batch, evidence, policy, script, preview, paragraphs, contexts):
+                                     batch, evidence, policy, script, preview, paragraphs, contexts,
+                                     batched=batched):
             if not batched or finding not in findings:
                 findings.append(finding)
     return findings + quality_findings(script, policy) + evidence_number_findings(research, script)
 
 
 def _review_batch(writer, prefix, review_research, metadata, passages, evidence, policy, script,
-                  preview, paragraphs, contexts):
+                  preview, paragraphs, contexts, *, batched=False):
     structured = writer.structured
     data = json.dumps({"research":review_research,"script_metadata":metadata,
                        "evidence":evidence,"policy":policy,
@@ -673,7 +678,26 @@ def _review_batch(writer, prefix, review_research, metadata, passages, evidence,
         try:
             findings = parse_findings(raw, script, passages, evidence)
         except ValueError as invalid:
-            raise InvalidVerificationResponse(str(invalid)) from invalid
+            if not (batched and not preview and isinstance(invalid, MisquotedPassage)
+                    and len(passages) > 1):
+                raise InvalidVerificationResponse(str(invalid)) from invalid
+            # Keep the entire batch as context. Restrict both decoding and local
+            # validation to each half once, with no recursive retries.
+            keys = list(passages)
+            middle = len(keys) // 2
+            findings = []
+            for ids in (keys[:middle], keys[middle:]):
+                targets = {key: passages[key] for key in ids}
+                focus = ("A previous review cited the wrong passage. Review every target ID "
+                         "below. Other passages are context only. Report findings only for "
+                         "targets. Explain each defect without quoting narration. Never guess "
+                         "between repeated sentences. Target IDs: " + json.dumps(ids) + "\n")
+                raw = structured(prefix + focus + "INPUT JSON:\n" + data,
+                                 review_schema(targets, evidence))
+                try:
+                    findings.extend(parse_findings(raw, script, targets, evidence))
+                except ValueError as error:
+                    raise InvalidVerificationResponse(str(error)) from error
     if preview and findings:
         findings = recheck_preview(findings, raw, passages, evidence, writer, paragraphs)
     return findings

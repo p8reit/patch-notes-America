@@ -221,3 +221,14 @@ candidate 97f1370. Keep the original app stopped. Run
 rehearse it offline and create the stopped replacement. Keep the printed
 backup directory. No service starts automatically. The candidates share
 storage, so never run both. On failure inspect the error before starting either.
+
+## Ambiguous narration citations
+
+Qualification on 33342f7 reached review after expansion. Revision 2 failed
+when a finding for p243 quoted text found in p244, p254 and p261. No expanded
+revision was committed. For a long draft, if the normal second review still
+misattributes a sentence, Studio reviews that batch in two non-overlapping
+sets of IDs. Both requests retain the original context and evidence. Each
+gets one attempt. An invalid response fails verification without saving a
+partial revision. A valid report still requires human review for repetition,
+source attribution and length. The next live run must confirm model behavior.
