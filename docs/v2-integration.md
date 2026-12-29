@@ -113,3 +113,39 @@ still require a comparison against the separate Chatterbox mount.
 For rollback while idle, set the same A and B values and run
 `python3 scripts/select_studio_voice.py "$A" "$B" --action restore-a`.
 Confirm Chatterbox sees A. Studio remains on B, as before installation.
+
+## Check and back up TowerDoom application data
+
+Use Python 3.11+ from the WSL checkout owner's account. The helper calls sudo
+for Docker inspection and GNU tar only. It never starts or stops a service.
+While Studio is running, check the four expected acceptance bind mounts:
+
+```bash
+python3 scripts/backup_studio.py
+```
+
+This default check creates no backup. Before planned maintenance, verify the
+replacement image, confirm the production queue and editorial workers are idle,
+and keep all writers off the four directories. Only after the existing Studio
+has exited cleanly during the agreed maintenance window, run:
+
+```bash
+python3 scripts/backup_studio.py --backup
+```
+
+Allow room for both an uncompressed archive and a temporary restore. A new
+private folder under ~/patch-notes-backups contains studio.tar, manifest.json
+and SHA256SUMS. Only a successful exit with all three files is valid.
+From that folder run `sha256sum -c SHA256SUMS` before relying on the archive.
+Never upload the archive. It may contain private voices, credentials and media.
+Store a second protected copy separately before cutover.
+
+The helper compares the archive with disk, restores into temporary storage
+and checks SQLite integrity there. Unexpected mounts, links, a changed
+container state or failed checks block acceptance. Keep the original container,
+image, environment and existing data intact. This archive covers config, data,
+episodes and output only. It excludes model volumes, separate Chatterbox
+references, external control files and container settings. Retain those
+separately. For a rollback drill restore into a new empty location and verify
+the matching old image and mount plan before any switchover. Never extract
+over a working installation.
