@@ -149,3 +149,23 @@ references, external control files and container settings. Retain those
 separately. For a rollback drill restore into a new empty location and verify
 the matching old image and mount plan before any switchover. Never extract
 over a working installation.
+
+## Rehearse with the replacement image
+
+Keep the old application stopped. Set BACKUP to the verified private directory.
+Use the validated image and run from the integration checkout.
+
+```bash
+sudo docker run --rm -i --network none \
+  --mount "type=bind,src=${BACKUP:?},dst=/backup,readonly" \
+  patch-notes-studio-v2:qualification-97f1370 python - < scripts/rehearse_studio.py
+```
+
+This checks the archive checksum and counts, then reads the restored editorial
+workspace and job manifests inside a disposable container. It tests the Story
+Desk page and state and the Pause Reviews page without application startup.
+Media is excluded from this rehearsal. The preceding cold backup checks all
+files. Enabled automatic rendering, unresolved render links or resumable jobs
+block this step. Keep production on hold and review any scheduled writing
+before starting a live worker. This test does not verify GPU access, model
+services, live environment variables or media playback.
