@@ -139,3 +139,77 @@ def test_batched_review_keeps_numeric_evidence_checks():
     findings = verification.review_script(research, script, writer, batched=True)
     assert len(writer.batches) > 2
     assert sum("Dollar amount $500" in f["reason"] for f in findings) == 1
+
+
+@pytest.mark.parametrize("rejected", ["duplicate", "oversized", "original"])
+def test_retry_fourth_passage_only(tmp_path, monkeypatch, rejected):
+    store, key = episode(tmp_path, monkeypatch, 1051)
+    writer = Writer()
+    respond = writer.structured
+    calls = []
+    accepted = []
+
+    def generate(prompt, schema):
+        if schema == EXPANSION_RESPONSE_SCHEMA:
+            data = json.loads(prompt.split("INPUT JSON:\n")[1])
+            calls.append(data)
+            if len(calls) == 4:
+                text = {"duplicate": accepted[0],
+                        "oversized": "unwanted " * 401, "original": "Goodbye."}[rejected]
+                return json.dumps({"addition": text})
+            if len(calls) == 5:
+                assert "Previous proposal rejected" in prompt
+                assert data["words"] < calls[3]["words"]
+                assert data["focus"] != calls[3]["focus"]
+                assert data["already_covered"] == calls[3]["already_covered"]
+            result = respond(prompt, schema)
+            accepted.append(json.loads(result)["addition"])
+            return result
+        return respond(prompt, schema)
+
+    writer.structured = generate
+    verification.verify_episode(store, key, 3, writer, "local")
+    row, state, docs = store.get(key)
+    assert row["version"] == 4 and len(calls) <= 24
+    assert docs["script"]["word_count"] == 5200
+    text = docs["script"]["transcript"]
+    assert text.count("section1word0 ") == 1 and "unwanted" not in text
+    assert text.count("Goodbye.") == 1
+    assert state.approved(Stage.RESEARCH) and not state.approved(Stage.SCRIPT)
+
+
+@pytest.mark.parametrize("bad,reason", [
+    ("oversize " * 401, "oversized addition"),
+    ("Goodbye.", "repeated original narration"),
+    ("same text", "repeated accepted passage 1"),
+])
+def test_bounded_rejections_keep_saved_draft(tmp_path, monkeypatch, bad, reason):
+    store, key = episode(tmp_path, monkeypatch, 1051)
+    original = store.get(key)
+    writer = Writer()
+
+    def reject(prompt, schema):
+        writer.additions += 1
+        return json.dumps({"addition": bad})
+
+    writer.structured = reject
+    with pytest.raises(ValueError, match=reason + ".*after 3 attempts"):
+        verification.verify_episode(store, key, 3, writer, "local")
+    assert writer.additions == (4 if bad == "same text" else 3)
+    assert store.get(key) == original
+
+
+def test_retry_never_exceeds_overall_request_budget(tmp_path, monkeypatch):
+    store, key = episode(tmp_path, monkeypatch, 1051)
+    original = store.get(key)
+    writer = Writer()
+
+    def short_then_duplicate(prompt, schema):
+        writer.additions += 1
+        return json.dumps({"addition": f"tiny{min(writer.additions, 23)}"})
+
+    writer.structured = short_then_duplicate
+    with pytest.raises(ValueError, match="passage 24: repeated accepted passage 23"):
+        verification.verify_episode(store, key, 3, writer, "local")
+    assert writer.additions == 24
+    assert store.get(key) == original

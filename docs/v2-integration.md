@@ -193,3 +193,20 @@ Do not share docker inspect output containing credentials. The candidate
 shares live data with the original. Never run both. Before starting either,
 review scheduling, recovery, the original restart policy and any external
 service manager that might start the other container.
+
+## Long draft recovery
+
+The writing job saves the first draft. Verification separately expands eligible
+short 25-minute drafts in memory. A completed writing job alone does not indicate
+a release-ready script. Repeated and oversized additions are rejected and retried
+with a shorter request and another supported focus when available. The limits
+are three attempts per passage and 24 expansion requests overall. An empty
+response, malformed output or service failure stops expansion. A failed run
+saves no partial script. Retrying a failed verification starts from the saved
+revision, so earlier in-memory additions from that failed run are unavailable.
+
+After deploying the fix, open the existing Script Desk entry and use
+**Retry verification** once on the failed revision. Do not create a second
+episode. Review the result for evidence, on-air citations, length, cold open,
+repetition and factual errors. The saved opening and original narration are
+retained by expansion. A corrected revision still requires human approval.
