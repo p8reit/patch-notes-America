@@ -169,3 +169,27 @@ files. Enabled automatic rendering, unresolved render links or resumable jobs
 block this step. Keep production on hold and review any scheduled writing
 before starting a live worker. This test does not verify GPU access, model
 services, live environment variables or media playback.
+
+## Prepare a stopped application candidate
+
+Run from the integration checkout after the cold backup and image checks.
+Use the same private BACKUP folder. Leave the original stopped.
+
+```bash
+python3 -m scripts.prepare_studio "$BACKUP"
+```
+
+The helper checks that the original container still matches the backup,
+rehearses the scheduler on the disposable restore, and compares archived
+files against the original mounts. Existing writing jobs or research that
+would queue on startup stop preparation. The enabled policy itself stays
+unchanged. New research approvals can still trigger writing after startup.
+
+The helper creates patch-notes-studio-v2-candidate-97f1370 with restart
+disabled and checks the image, mounts, command, network, loopback port and
+inherited environment. It does not start the candidate or rename the old
+application. A name collision or failed verification requires inspection.
+Do not share docker inspect output containing credentials. The candidate
+shares live data with the original. Never run both. Before starting either,
+review scheduling, recovery, the original restart policy and any external
+service manager that might start the other container.

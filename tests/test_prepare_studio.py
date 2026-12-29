@@ -1,0 +1,47 @@
+import pytest
+
+from scripts import prepare_studio as prep
+from scripts.rehearse_studio import check_writing
+
+
+def test_stopped_candidate_plan(tmp_path):
+    old = {"State": {"Status": "exited", "ExitCode": 0},
+           "Config": {"Cmd": prep.COMMAND, "Entrypoint": None, "User": "",
+                      "Env": ["GPU_MODEL_HANDOFF=true", "LOCAL_SETTING=private"]},
+           "HostConfig": {"PortBindings": prep.PORTS, "NetworkMode": prep.NETWORK},
+           "Mounts": [{"Source": str(tmp_path / key), "Destination": "/app/" + key,
+                       "Type": "bind", "RW": True} for key in prep.ROOTS]}
+    args, data = prep.plan(old, tmp_path, "image-id")
+    assert args[0] == "create" and "--restart=no" in args
+    assert args.count("--mount") == 4 and "127.0.0.1:8083:8080" in args
+    assert "private" not in str(args) and b"LOCAL_SETTING=private" in data
+    old["State"]["Status"] = "running"
+    with pytest.raises(ValueError):
+        prep.plan(old, tmp_path, "image-id")
+    old["State"]["Status"] = "exited"
+    old["Mounts"].pop()
+    with pytest.raises(ValueError):
+        prep.plan(old, tmp_path, "image-id")
+
+
+def test_enabled_policy_can_admit_unwritten_research(tmp_path):
+    from app.editorial_workspace import Workspace
+    from app.editorial_workflow import Stage
+
+    ws = Workspace(tmp_path)
+    ws.queue.configure(True, [0, 2, 4], "04:00", 25)
+    check_writing(ws)
+    key = ws.store.create("Test")[0]["id"]
+    _, state, _ = ws.store.revise(key, Stage.RESEARCH, {"claims": []}, 0)
+    ws.store.approve(key, Stage.RESEARCH, state.current(Stage.RESEARCH), "editor", 1)
+    with pytest.raises(ValueError, match="scheduled writing"):
+        check_writing(ws)
+    with pytest.raises(ValueError, match="scheduled writing"):
+        check_writing(ws)
+
+
+def test_docker_mount_spelling():
+    entry = dict(Type="bind", Source="/a", Destination="/b", RW=True, Mode="rw")
+    expected = prep.mounts({"Mounts": [entry]})
+    assert prep.mounts({"Mounts": [dict(entry, Mode="")]}) == expected
+    assert prep.mounts({"Mounts": [dict(entry, RW=False)]}) != expected

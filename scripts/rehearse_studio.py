@@ -11,6 +11,20 @@ import tarfile
 import tempfile
 
 
+def check_writing(workspace):
+    """Run only on the disposable restore. Never start the writing worker."""
+    from types import SimpleNamespace
+    from app.editorial_scheduler import WritingQueue
+
+    queue = WritingQueue(workspace.queue.path, workspace.store, SimpleNamespace(model="simulation"))
+    with queue.transaction() as conn:
+        pending = conn.execute("SELECT count(*) FROM writing_job WHERE status IN ('queued','running')").fetchone()[0]
+    new = queue.reconcile()
+    print(f"Writing jobs pending: {pending}, newly eligible on startup: {new}")
+    if pending or new:
+        raise ValueError("Review scheduled writing before starting Studio")
+
+
 def rehearse(folder, root):
     archive = folder / "studio.tar"
     manifest = json.loads((folder / "manifest.json").read_text())
@@ -75,6 +89,7 @@ def rehearse(folder, root):
                 print("Scheduled writing enabled:", response.json()["autoWrite"])
     finally:
         client.close()
+    check_writing(app.state.editorial)
     print("Offline rehearsal passed. No production workers started.")
 
 
