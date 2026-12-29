@@ -245,3 +245,23 @@ def test_ambiguous_quote_rechecks_both_halves_with_context(bad):
         result = verification.review_script({}, script, Reviewer(), batched=True)
         assert calls[2:] == [["p1", "p2"], ["p3", "p4"]]
         assert [f["reason"] for f in result[:2]] == ["Check p1", "Check p3"]
+
+
+def test_long_review_reports_counts_without_narration(tmp_path, monkeypatch):
+    from app import editorial_progress
+
+    store, key = episode(tmp_path, monkeypatch, 1051)
+    events = []
+    token = editorial_progress.observe(events.append)
+    try:
+        verification.verify_episode(store, key, 3, Writer(), "local")
+    finally:
+        editorial_progress.reset(token)
+    assert events[0]["stage"] == "expanding"
+    assert events[0]["accepted"] == 0
+    expanded = next(e for e in events if e["stage"] == "expanded")
+    assert expanded["words"] > events[0]["words"]
+    batches = [e for e in events if e.get("stage") == "review"]
+    assert [e["batch"] for e in batches] == list(range(1, batches[0]["batches"] + 1))
+    assert batches[-1]["edges"] and events[-1]["stage"] == "finalizing"
+    assert all(isinstance(v, int) for e in events for k, v in e.items() if k != "stage")

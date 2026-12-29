@@ -1,5 +1,6 @@
 """Model-assisted consistency review, not independent factual verification."""
 import json
+from app.editorial_progress import progress
 import logging
 import re
 from collections.abc import Iterator
@@ -640,6 +641,8 @@ def review_script(research, script, writer, *, preview=False, batched=False):
         elif len(batches) > 1:
             context = (f"Review part {index} of {len(batches)-1}. Only flag defects in these passages. "
                        "Do not infer missing context, CTA or conclusion from absent sections. ")
+        progress(stage="review", batch=index, batches=len(batches), retry=False, group=0,
+                 edges=len(batches) > 1 and index == len(batches))
         for finding in _review_batch(writer, context + prefix, review_research, metadata,
                                      batch, evidence, policy, script, preview, paragraphs, contexts,
                                      batched=batched):
@@ -671,6 +674,7 @@ def _review_batch(writer, prefix, review_research, metadata, passages, evidence,
     except ValueError as exc:
         logging.getLogger(__name__).warning(
             "Invalid structured verification response; retrying once with original passages")
+        progress(retry=True)
         raw = structured(prefix + f"The previous response was invalid: {exc}. Check every passage ID, reason, "
                          "classification, severity and evidence ID before returning a complete fresh review. "
                          "Do not discard legitimate findings merely to pass validation.\n"
@@ -686,7 +690,8 @@ def _review_batch(writer, prefix, review_research, metadata, passages, evidence,
             keys = list(passages)
             middle = len(keys) // 2
             findings = []
-            for ids in (keys[:middle], keys[middle:]):
+            for group, ids in enumerate((keys[:middle], keys[middle:]), 1):
+                progress(group=group)
                 targets = {key: passages[key] for key in ids}
                 focus = ("A previous review cited the wrong passage. Review every target ID "
                          "below. Other passages are context only. Report findings only for "
@@ -948,6 +953,7 @@ def review_and_correct(research, script, writer, corrections=MAX_CORRECTIONS, *,
     for attempt in range(corrections + 1):
         if not reports or reports[-1]["digest"] != fingerprint(script):
             try:
+                progress(stage="review", reviewPass=attempt+1, retry=False, group=0)
                 findings = review_script(research, script, writer, preview=preview)
             except (InvalidVerificationResponse, IncompleteModelResponse) as exc:
                 if not preview:
@@ -973,6 +979,7 @@ def review_and_correct(research, script, writer, corrections=MAX_CORRECTIONS, *,
                        and len(blockers) == 1 and blockers == quality_findings(script, policy)
                        and blockers[0]["reason"].startswith("Spoken word count "))
         try:
+            progress(stage="correcting", blockers=len(blockers))
             if length_only:
                 revised = expand_preview(research, script, writer, policy)
             elif (preview and bounds is not None and bounds[1] <= bounds[0] <= bounds[2]
@@ -1037,6 +1044,7 @@ def verify_episode(store,episode_id,version,writer,model,corrections=MAX_CORRECT
         reports = [{"digest": fingerprint(script), "findings": findings}]
     else:
         script, reports = review_and_correct(research, script, writer, corrections)
+    progress(stage="finalizing")
     current, latest, _ = store.get(episode_id)
     if current["version"]!=episode["version"] or latest.approved(Stage.SCRIPT):
         raise Conflict("Script changed during verification")

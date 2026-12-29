@@ -86,3 +86,7 @@ aside a{display:inline-block;margin-top:8px;font-size:14px}
 #series{color:#8ee0bc}
 #notice.error:not(:empty){color:#ffcf89}
 #savebar .primary,#metrics button{white-space:nowrap}
+.verifyLive{border-left:3px solid var(--green);padding:4px 12px;margin:16px 0;line-height:1.5}
+.verifyLive strong{color:var(--green)}
+#checks .verifyLive p{margin:6px 0;font-size:14px}
+.verifyLive small{color:var(--muted);font-variant-numeric:tabular-nums}

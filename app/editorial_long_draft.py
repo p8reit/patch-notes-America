@@ -1,6 +1,7 @@
 """In-memory length repair for approved-research production drafts."""
 import json
 import math
+from app.editorial_progress import progress
 import re
 
 from app.editorial_local_writer import EXPANSION_RESPONSE_SCHEMA, MAX_RESPONSE
@@ -54,6 +55,8 @@ def extend_draft(research: dict, script: dict, writer, policy: dict) -> dict:
             "field addition.\nINPUT JSON:\n" + json.dumps(data, ensure_ascii=False)
         )
         try:
+            progress(stage="expanding", accepted=index, words=actual, target=target,
+                     attempt=attempt, limit=MAX_ATTEMPTS)
             raw = writer.structured(prompt, EXPANSION_RESPONSE_SCHEMA)
             if not isinstance(raw, str) or len(raw) > MAX_RESPONSE:
                 raise ValueError("Invalid expansion response size")
@@ -89,5 +92,6 @@ def extend_draft(research: dict, script: dict, writer, policy: dict) -> dict:
     if not low <= actual <= high:
         raise ValueError(f"Long draft still short after {MAX_CALLS} requests ({actual} words, minimum {low})")
     transcript = "\n\n".join(p for p in [before, *additions, ending] if p)
+    progress(stage="expanded", accepted=len(additions), words=actual)
     return {**script, "transcript": transcript, "word_count": actual,
             "estimated_runtime_minutes": round(actual * script["target_minutes"] / target, 2)}

@@ -124,3 +124,28 @@ def test_cancel_and_manual(tmp_path):
     saved=ws.store.list()[0][2]["script"]
     assert saved["host"]==d["host"] and saved["word_count"]==len((draft()["cold_open"]+" "+draft()["transcript"]).split())
     assert saved["generation"]["research_digest"]==d["research"]
+
+
+def test_live_review_is_scoped_and_cleared(tmp_path):
+    c, ws, path = prepare(tmp_path)
+    state = path + "/state"
+    assert post(c, path, c.get(state).json(), "write", minutes=25).is_success
+    assert ws.queue.run_once()
+    saved = c.get(state).json()
+    snapshots = []
+
+    class LiveWriter(ScriptWriter):
+        def __call__(self, prompt):
+            check = c.get(state + "?full=false").json()["check"]
+            assert check["status"] == "running"
+            snapshots.append(check["progress"])
+            assert ws.verification.progress("other", saved["revision"]) is None
+            assert ws.verification.progress(saved["episode"], saved["revision"]+1) is None
+            return super().__call__(prompt)
+
+    ws.verification.writer = LiveWriter()
+    assert ws.verification.tick()
+    assert snapshots[0]["stage"] == "review"
+    assert snapshots[0]["elapsed"] >= snapshots[0]["sinceUpdate"] >= 0
+    assert ws.verification.progress(saved["episode"], saved["revision"]) is None
+    assert "progress" not in c.get(state).json()["check"]

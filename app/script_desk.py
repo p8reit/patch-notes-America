@@ -51,7 +51,10 @@ def _review(ws: Workspace, key: str, rev, research_digest: str) -> dict:
                 if r["episode"] == key and r["revision"] == rev.number), None)
     if not row:
         return {"status": "pending" if ws.verification.enabled() and ws.writer else "offline"}
-    if row["status"] in ("failed", "interrupted", "running"):
+    if row["status"] == "running":
+        live = ws.verification.progress(key, rev.number)
+        return {"status": "running", **({"progress": live} if live else {})}
+    if row["status"] in ("failed", "interrupted"):
         return {"status": row["status"]}
     try:
         report = json.loads(row["report"])

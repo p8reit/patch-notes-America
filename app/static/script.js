@@ -127,6 +127,40 @@ function matches(quote) {
   }
   return hits;
 }
+function duration(seconds){
+  return Math.floor(seconds/60)+'m '+String(seconds%60).padStart(2,'0')+'s';
+}
+function verificationProgress(c){
+  const p=c.progress;
+  if(c.status==='pending')return '<p>The local verifier has not started this revision yet. It checks for waiting drafts every 30 seconds between jobs.</p>';
+  if(!p)return '<p>The local verifier is working. Waiting for the next progress update.</p>';
+  let stage='Preparing the review', detail='Checking the saved revision and approved research.';
+  let completed='';
+  if(p.stage==='expanding'){
+    stage='Writing passage '+(p.accepted+1);
+    detail=p.accepted+' accepted · '+p.words.toLocaleString()+' words so far · target about '+p.target.toLocaleString();
+    if(p.attempt>1)detail+=' · Retrying this passage (attempt '+p.attempt+' of '+p.limit+')';
+  }else if(p.stage==='expanded'){
+    stage='Preparing evidence checks';
+    detail='Grouping narration into review batches.';
+  }else if(p.stage==='review'){
+    stage=p.edges?'Checking the opening and ending together':'Checking claims against the research';
+    detail=p.batches>1?'Batch '+p.batch+' of '+p.batches:'Review pass '+(p.reviewPass||1);
+    if(p.group)detail+=' · Rechecking passage references in group '+p.group+' of 2';
+    else if(p.retry)detail+=' · Retrying an invalid review response';
+  }else if(p.stage==='correcting'){
+    stage='Revising the draft';
+    detail='Working through '+p.blockers+' blocking '+(p.blockers===1?'finding':'findings')+'.';
+  }else if(p.stage==='finalizing'){
+    stage='Finishing verification';
+    detail='Checking that the saved revision is still current.';
+  }
+  if(p.stage!=='expanding' && p.accepted)
+    completed='<p>Expansion complete · '+p.accepted+' passages added · '+p.words.toLocaleString()+' words in working draft</p>';
+  return '<div class="verifyLive"><div role="status"><strong>'+escapeText(stage)+'</strong><p>'+
+    escapeText(detail)+'</p>'+completed+'</div><small>'+duration(p.elapsed)+' elapsed · Last update '+
+    duration(p.sinceUpdate)+' ago</small></div>';
+}
 function review(){
   const target=$('checks'), c=data.check;
   $('reviewTitle').textContent=data.approved?'Script approved':!data.revision?'Research & writing brief':
@@ -150,6 +184,8 @@ function review(){
     if(c.passes>1)html+='<p>Studio made corrections. Compare the saved text under Changes.</p>';
   }
   if(['failed','interrupted'].includes(c.status))html+='<p>The draft is safe. Retry verification on the saved revision.</p><button id="retryCheck">Retry verification</button>';
+  if(!data.pending&&['pending','running'].includes(c.status))
+    html+='<div id="verificationProgress">'+verificationProgress(c)+'</div>';
   if(['pending','running'].includes(c.status)||data.pending)html+='<p>Editing resumes after Studio finishes. The page updates automatically.</p>';
   if(!data.verifier||!data.writer)html+='<p class="warn">Check the local verification worker. Approval requires completed checks.</p>';
   if(['failed','interrupted','stale'].includes(data.feedback[0]?.status))html+='<p class="warn">Revision request unsuccessful. See Changes, then edit or retry.</p>';
@@ -230,6 +266,10 @@ async function load(full=true){
     if(n!==generation)return;
     if(!full){
       if(signature(data)!==signature(next))return load(true);
+      if(next.check.status==='running' && $('verificationProgress')){
+        data.check=next.check;
+        $('verificationProgress').innerHTML=verificationProgress(next.check);
+      }
       schedule();return;
     }
     if(data&&dirty&&next.version!==data.version){
