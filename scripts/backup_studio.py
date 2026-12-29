@@ -14,8 +14,8 @@ APP = "patch-notes-studio-v2-app"
 ROOTS = ("config", "data", "episodes", "output")
 
 
-def inspect_app(root, cold):
-    raw = subprocess.check_output(["sudo", "docker", "inspect", APP])
+def inspect_app(root, cold, app_name=APP):
+    raw = subprocess.check_output(["sudo", "docker", "inspect", app_name])
     app, = json.loads(raw)
     mounts = {m["Destination"]: m for m in app["Mounts"]}
     for name in ROOTS:
@@ -65,8 +65,8 @@ def verify(archive):
     return dict(files=len(files), databases=len(databases))
 
 
-def backup(root, destination):
-    before = inspect_app(root, True)
+def backup(root, destination, app_name=APP):
+    before = inspect_app(root, True, app_name)
     destination.mkdir(mode=0o700, parents=True, exist_ok=True)
     folder = Path(tempfile.mkdtemp(prefix="studio-", dir=destination))
     print("Private backup directory", folder, flush=True)
@@ -77,13 +77,14 @@ def backup(root, destination):
     with archive.open("rb") as src:
         subprocess.run(["sudo", "tar", "-C", str(root), "-df", "-"], stdin=src, check=True)
     counts = verify(archive)
-    if inspect_app(root, True) != before:
+    if inspect_app(root, True, app_name) != before:
         raise ValueError("Studio changed during backup")
     with archive.open("rb") as src:
         checksum = hashlib.file_digest(src, "sha256").hexdigest()
     (folder / "manifest.json").write_text(json.dumps({**before, **counts}, indent=2))
     (folder / "SHA256SUMS").write_text(f"{checksum}  studio.tar\n")
     print("Verified Studio archive", counts)
+    return folder
 
 
 if __name__ == "__main__":

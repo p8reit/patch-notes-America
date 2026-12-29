@@ -85,3 +85,28 @@ def test_prepare_with_omitted_image_fields(tmp_path, monkeypatch):
     monkeypatch.setattr(prep, "docker", docker)
     prep.prepare(tmp_path)
     assert calls == ["inspect", "image", "create", "inspect"]
+
+
+def test_stage_current_candidate(monkeypatch, tmp_path):
+    from scripts import stage_33342f7 as step
+
+    calls = []
+    old = {"State": {"Status": "exited"}}
+    current = {"Id": "current", "Image": "old", "HostConfig": {"RestartPolicy": {"Name": "no"}}}
+    def docker(*args):
+        import json
+        return {("inspect", step.backup.APP, step.SOURCE): json.dumps([old, current]),
+                ("ps", "-a", "--format", "{{.Names}}"): b"",
+                ("image", "inspect", step.IMAGE): '[{"Id":"new","Config":{}}]'}[args]
+
+    monkeypatch.setattr(prep, "docker", docker)
+    monkeypatch.setattr(step.backup, "inspect_app", lambda root, cold, name: {"container": "current" if name == step.SOURCE else "wrong"})
+    monkeypatch.setattr(step.backup, "backup", lambda root, dest, name: calls.append(name) or tmp_path)
+    monkeypatch.setattr(prep, "prepare", lambda *args: calls.append(args))
+    step.stage()
+    assert calls == []
+    step.stage(True)
+    assert calls == [step.SOURCE, (tmp_path, step.SOURCE, "new", step.TARGET)]
+    old["State"]["Status"] = "running"
+    with pytest.raises(ValueError, match="remain stopped"):
+        step.stage(True)

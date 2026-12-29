@@ -210,3 +210,14 @@ After deploying the fix, open the existing Script Desk entry and use
 episode. Review the result for evidence, on-air citations, length, cold open,
 repetition and factual errors. The saved opening and original narration are
 retained by expansion. A corrected revision still requires human approval.
+
+## Stage the passage retry image on TowerDoom
+
+From the integration checkout run `python3 -m scripts.stage_33342f7` to inspect
+candidate 97f1370 and the locally built qualification-33342f7 image. Confirm
+the production queue and editorial workers are idle before cleanly stopping
+candidate 97f1370. Keep the original app stopped. Run
+`python3 -m scripts.stage_33342f7 --stage` to create a fresh cold backup,
+rehearse it offline and create the stopped replacement. Keep the printed
+backup directory. No service starts automatically. The candidates share
+storage, so never run both. On failure inspect the error before starting either.

@@ -31,7 +31,7 @@ def default_process(config):
             and config.get("User") in (None, ""))
 
 
-def plan(old, root, image):
+def plan(old, root, image, name=NAME):
     cfg = old["Config"]
     host = old["HostConfig"]
     if (old["State"]["Status"] != "exited" or old["State"]["ExitCode"] != 0
@@ -51,22 +51,22 @@ def plan(old, root, image):
         raise ValueError("GPU handoff must remain enabled")
     if values.get("EDITORIAL_DATA_DIR", "/app/data/editorial") != "/app/data/editorial":
         raise ValueError("Editorial directory differs from rehearsal")
-    args = ["create", "--name", NAME, "--restart=no", "--network", NETWORK,
+    args = ["create", "--name", name, "--restart=no", "--network", NETWORK,
             "--publish", "127.0.0.1:8083:8080", "--env-file", "/dev/stdin"]
     for source, dest in sorted(expected):
         args.extend(["--mount", f"type=bind,src={source},dst={dest}"])
     return args + [image, *COMMAND], ("\n".join(env) + "\n").encode()
 
 
-def prepare(folder):
+def prepare(folder, source=APP, image_ref=IMAGE, name=NAME):
     root = Path.home() / "repos/patch-notes-v2-acceptance"
     manifest = json.loads((folder / "manifest.json").read_text())
-    snapshot = inspect_app(root, True)
+    snapshot = inspect_app(root, True, source)
     if any(manifest.get(k) != v for k, v in snapshot.items()):
         raise ValueError("Stopped application differs from the backup")
-    old, = json.loads(docker("inspect", APP))
-    image, = json.loads(docker("image", "inspect", IMAGE))
-    args, data = plan(old, root, image["Id"])
+    old, = json.loads(docker("inspect", source))
+    image, = json.loads(docker("image", "inspect", image_ref))
+    args, data = plan(old, root, image["Id"], name)
     if not default_process(image.get("Config")):
         raise ValueError("Unexpected candidate image configuration")
     subprocess.run(["sudo", "docker", "run", "--rm", "-i", "--network", "none", "--mount",
@@ -75,7 +75,7 @@ def prepare(folder):
     with (folder / "studio.tar").open("rb") as archive:
         subprocess.run(["sudo", "tar", "-C", str(root), "-df", "-"],
                        stdin=archive, check=True)
-    if inspect_app(root, True) != snapshot:
+    if inspect_app(root, True, source) != snapshot:
         raise ValueError("Application state changed during rehearsal")
     container = docker(*args, data=data).decode().strip()
     new, = json.loads(docker("inspect", container))
@@ -87,7 +87,7 @@ def prepare(folder):
             or new["HostConfig"]["NetworkMode"] != NETWORK
             or not set(old["Config"]["Env"]).issubset(new["Config"]["Env"])):
         raise ValueError("Candidate does not match. Leave it stopped.")
-    print(f"Verified stopped candidate {NAME}. Original remains stopped.")
+    print(f"Verified stopped candidate {name}. Original remains stopped.")
 
 
 if __name__ == "__main__":
