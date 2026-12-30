@@ -65,6 +65,8 @@ def _review(ws: Workspace, key: str, rev, research_digest: str) -> dict:
             reason = "The reviewer linked a quotation to the wrong script passage."
         elif detail.startswith("Long draft"):
             reason = "Studio could not finish expanding the draft to the requested length."
+        elif "Local model output incomplete (length limit" in detail:
+            reason = "The reviewer reached its token limit. The review is incomplete and cannot be approved."
         elif "Ollama" in detail:
             reason = "The local model request failed. Check Ollama before retrying."
         else:

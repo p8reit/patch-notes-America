@@ -51,3 +51,12 @@ For a 25-minute script with the structured local writer, begin feedback with
 your instructions. It validates the replacement, then checks the full revision
 without automatic rewrites. Other findings remain blocking. Script Desk can
 display the HTTP status for new Ollama rejections without the response body.
+
+### Verification length limits
+
+For batched production reviews, a length-limited response is discarded. Studio
+splits the affected group in half up to twice. Each smaller group keeps all
+evidence and the other lines of its batch as context. Every group must finish
+before Studio accepts the report. Script Desk shows when smaller groups are
+being checked. For a failed opening-only revision, choose **Retry verification**
+on the existing revision. A new feedback request would create another edit.

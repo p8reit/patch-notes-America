@@ -654,9 +654,9 @@ def review_script(research, script, writer, *, preview=False, batched=False):
         elif len(batches) > 1:
             context = (f"Review part {index} of {len(batches)-1}. Only flag defects in these passages. "
                        "Do not infer missing context, CTA or conclusion from absent sections. ")
-        progress(stage="review", batch=index, batches=len(batches), retry=False, group=0,
+        progress(stage="review", batch=index, batches=len(batches), retry=False, group=0, splitDepth=0,
                  edges=len(batches) > 1 and index == len(batches))
-        for finding in _review_batch(writer, context + prefix, review_research, metadata,
+        for finding in _review_with_length_recovery(writer, context + prefix, review_research, metadata,
                                      batch, evidence, policy, script, preview, paragraphs, contexts,
                                      batched=batched):
             if not batched or finding not in findings:
@@ -664,10 +664,38 @@ def review_script(research, script, writer, *, preview=False, batched=False):
     return findings + quality_findings(script, policy) + evidence_number_findings(research, script)
 
 
+def _review_with_length_recovery(writer, prefix, research, metadata, passages, evidence,
+                                 policy, script, preview, paragraphs, contexts, *, batched):
+    """Split only a truncated production batch. Require all leaves to validate."""
+    keys = list(passages)
+
+    def review(start, end, depth):
+        targets = {k: passages[k] for k in keys[start:end]}
+        guidance = ""
+        if depth:
+            progress(retry=False, group=0, splitDepth=depth)
+            guidance = ("Review only IDs in passages. Other lines in surrounding_passages "
+                        "are context only. Keep reasons concise without dropping findings. ")
+        try:
+            return _review_batch(writer, prefix + guidance, research, metadata, targets,
+                                 evidence, policy, script, preview, paragraphs, contexts,
+                                 batched=batched, surrounding=passages if depth else None)
+        except IncompleteModelResponse as exc:
+            if (not batched or preview or depth >= 2 or end - start < 2
+                    or "length limit" not in str(exc)):
+                raise
+        middle = (start + end) // 2
+        return review(start, middle, depth + 1) + review(middle, end, depth + 1)
+
+    return review(0, len(keys), 0)
+
+
 def _review_batch(writer, prefix, review_research, metadata, passages, evidence, policy, script,
-                  preview, paragraphs, contexts, *, batched=False):
+                  preview, paragraphs, contexts, *, batched=False, surrounding=None):
     structured = writer.structured
-    data = json.dumps({"research":review_research,"script_metadata":metadata,
+    neighbors = {k: v for k, v in (surrounding or {}).items() if k not in passages}
+    data = json.dumps({**({"surrounding_passages": neighbors} if neighbors else {}),
+                       "research":review_research,"script_metadata":metadata,
                        "evidence":evidence,"policy":policy,
                        **({"paragraphs": paragraphs} if preview else {}),
                        "passages":passages,

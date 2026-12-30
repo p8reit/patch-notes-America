@@ -176,3 +176,22 @@ def test_feedback_http_status_only(tmp_path, monkeypatch):
     assert client.get(path+"/state").json()["feedbackFailure"] == row["detail"]
     row["detail"] += " private response"
     assert client.get(path+"/state").json()["feedbackFailure"] == ""
+
+
+def test_length_failure_stays_blocked(tmp_path):
+    from app.editorial_local_writer import IncompleteModelResponse
+    c, ws, path = prepare(tmp_path)
+    url = path + "/state"
+    assert post(c, path, c.get(url).json(), "write", minutes=25).is_success
+    assert ws.queue.run_once()
+
+    class Truncated(ScriptWriter):
+        def __call__(self, prompt):
+            raise IncompleteModelResponse("Local model output incomplete (length limit, PRIVATE)")
+
+    ws.verification.writer = Truncated()
+    assert ws.verification.tick()
+    state = c.get(url).json()
+    assert "token limit" in state["check"]["reason"]
+    assert "PRIVATE" not in json.dumps(state)
+    assert post(c, path, state, "approve", confirmed=True, autoRender=False).status_code == 409

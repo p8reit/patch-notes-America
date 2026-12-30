@@ -146,6 +146,7 @@ function verificationProgress(c){
   }else if(p.stage==='review'){
     stage=p.edges?'Checking the opening and ending together':'Checking claims against the research';
     detail=p.batches>1?'Batch '+p.batch+' of '+p.batches:'Review pass '+(p.reviewPass||1);
+    if(p.splitDepth)detail+=' · Checking smaller groups after a length limit';
     if(p.group)detail+=' · Rechecking passage references in group '+p.group+' of 2';
     else if(p.retry)detail+=' · Retrying an invalid review response';
   }else if(p.stage==='correcting'){

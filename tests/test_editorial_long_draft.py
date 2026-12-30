@@ -326,3 +326,36 @@ def test_opening_isolated_and_reviewed(tmp_path, monkeypatch):
     assert data["script"]["transcript"] == original["transcript"]
     assert data["script"]["cold_open"] == "What changed?"
     assert result["status"] == "attention" and writer.batches and not writer.additions
+
+
+@pytest.mark.parametrize("failure", ["recover", "persistent", "not completed"])
+def test_batched_review_token_limit(failure):
+    script = {"transcript": "First sentence. Second sentence. Third sentence. Fourth sentence."}
+    research = {"claims": [{"id": "C1", "status": "supported", "statement": "Known fact."}]}
+    original = verification.script_passages(script)
+    calls = []
+
+    class Reviewer:
+        def structured(self, prompt, schema):
+            data = json.loads(prompt.split("INPUT JSON:\n")[1])
+            targets = data["passages"]
+            assert {**targets, **data.get("surrounding_passages", {})} == original
+            assert data["evidence"] == verification.evidence_passages(research)
+            ids = schema["properties"]["findings"]["items"]["anyOf"][0]["properties"]["passage_id"]["enum"]
+            assert ids == list(targets)
+            calls.append(ids)
+            if failure == "not completed":
+                raise IncompleteModelResponse("not completed")
+            if len(ids) > 1 or (failure == "persistent" and ids == ["p4"]):
+                raise IncompleteModelResponse("Local model output incomplete (length limit, "
+                                              "prompt_eval_count=11615, eval_count=4769)")
+            return json.dumps({"findings": [dict(passage_id=ids[0], kind="unsupported",
+                               severity="blocking", evidence_ref="", reason="Check " + ids[0])]})
+
+    if failure == "recover":
+        result = verification.review_script(research, script, Reviewer(), batched=True)
+        assert [f["reason"] for f in result[:4]] == ["Check " + k for k in original]
+    else:
+        with pytest.raises(IncompleteModelResponse):
+            verification.review_script(research, script, Reviewer(), batched=True)
+    assert len(calls) == (1 if failure == "not completed" else 7)
