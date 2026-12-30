@@ -298,3 +298,14 @@ backup, rehearsal and stopped candidate e233ce5. Save the backup manifest.
 Never run two candidates on this storage. Existing in-range revisions do
 not trigger the underlength expansion guard. Preserve the original revision
 and review any new script separately before approving it.
+
+## Opening-only feedback qualification from e233ce5
+
+Leave active verification running. After Studio is idle, build the pinned
+5579624 application with `bash scripts/build_review_update.sh --opening` and
+inspect with `python3 -m scripts.stage_33342f7 --opening`. Keep fef2438 and
+older candidates stopped. Recheck workers and scheduled work before shutdown.
+Only after a clean stop of e233ce5, use
+`python3 -m scripts.stage_33342f7 --opening --stage` for a fresh backup,
+offline rehearsal and stopped candidate. Retain the new manifest. Never
+start two candidates on shared storage. Production remains on hold.
