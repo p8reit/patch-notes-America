@@ -181,6 +181,9 @@ def test_retry_fourth_passage_only(tmp_path, monkeypatch, rejected):
 @pytest.mark.parametrize("bad,reason", [
     ("oversize " * 401, "oversized addition"),
     ("Goodbye.", "repeated original narration"),
+    ("A *primary* ingredient.", "Markdown emphasis"),
+    ("[0135bb72d1bc828a64dbee69] Source.", "source ID"),
+    ("See https://example.org", "web address"),
     ("same text", "repeated accepted passage 1"),
 ])
 def test_bounded_rejections_keep_saved_draft(tmp_path, monkeypatch, bad, reason):
@@ -265,3 +268,32 @@ def test_long_review_reports_counts_without_narration(tmp_path, monkeypatch):
     assert [e["batch"] for e in batches] == list(range(1, batches[0]["batches"] + 1))
     assert batches[-1]["edges"] and events[-1]["stage"] == "finalizing"
     assert all(isinstance(v, int) for e in events for k, v in e.items() if k != "stage")
+
+
+def test_expansion_overlap():
+    from app.editorial_long_draft import _rejection
+
+    words = [f"term{i}" for i in range(80)]
+    original = " ".join(words)
+    edited = " ".join("changed" if i % 10 == 0 else w for i, w in enumerate(words))
+    assert "near duplicate" in _rejection(edited, "", "", [original])
+    assert "reused" in _rejection("New opening. " + original.upper(), "", original, [])
+    assert "within" in _rejection(original + " " + original, "", "", [])
+    intro = "Have you ever wondered about this process?"
+    assert "cold open" in _rejection("Again. " + intro, intro, "", [])
+    assert not _rejection(" ".join(words[:8]) + " is worth revisiting.", "", original, [])
+
+
+def test_expansion_rotates_focus_after_plan(tmp_path, monkeypatch):
+    store, key = episode(tmp_path, monkeypatch, 1051)
+    writer = Writer()
+    focuses = []
+
+    def generate(prompt, schema):
+        focuses.append(json.loads(prompt.split("INPUT JSON:\n")[1])["focus"])
+        return json.dumps({"addition": f"tiny{len(focuses)}"})
+
+    writer.structured = generate
+    with pytest.raises(ValueError, match="still short"):
+        verification.verify_episode(store, key, 3, writer, "local")
+    assert focuses[13:16] == ["Topic 0", "Topic 1", "Topic 2"]

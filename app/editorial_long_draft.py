@@ -1,16 +1,50 @@
 """In-memory length repair for approved-research production drafts."""
 import json
 import math
+from collections import Counter
 from app.editorial_progress import progress
 import re
 
 from app.editorial_local_writer import EXPANSION_RESPONSE_SCHEMA, MAX_RESPONSE
-from app.editorial_script_quality import duration_bounds
+from app.editorial_script_quality import (REPEATED_WORDS, SOURCE_TAG, SPOKEN_EMPHASIS,
+                                          WEB_ADDRESS, duration_bounds)
 
 
 MAX_CALLS = 24
 MAX_ATTEMPTS = 3
 MAX_WORDS = 400
+
+
+def _words(text):
+    return re.findall(r"\b\w+(?:'\w+)*\b", text.casefold().replace("’", "'"))
+
+
+def _phrases(words, size):
+    return (tuple(words[i:i+size]) for i in range(len(words)-size+1))
+
+
+def _rejection(text, cold_open, body, additions):
+    if SOURCE_TAG.search(text) or SPOKEN_EMPHASIS.search(text) or WEB_ADDRESS.search(text):
+        return "source ID, Markdown emphasis or web address in spoken text"
+    words = _words(text)
+    intro = _words(cold_open)[:REPEATED_WORDS]
+    if len(intro) >= 6 and tuple(intro) in _phrases(words, len(intro)):
+        return "repeated cold open"
+    seen = {}
+    for i, phrase in enumerate(_phrases(words, REPEATED_WORDS)):
+        if i - seen.setdefault(phrase, i) >= REPEATED_WORDS:
+            return "repetition within proposed passage"
+    # Catch light rewrites even when edits interrupt every twelve-word run.
+    triples = Counter(_phrases(words, 3))
+    for prior in (cold_open, body, *additions):
+        previous = _words(prior)
+        if not seen.keys().isdisjoint(_phrases(previous, REPEATED_WORDS)):
+            return "reused narration from an earlier passage"
+        if len(words) >= 40:
+            shared = triples & Counter(_phrases(previous, 3))
+            if shared.total() >= 0.6 * triples.total():
+                return "near duplicate of earlier narration"
+    return ""
 
 
 def extend_draft(research: dict, script: dict, writer, policy: dict) -> dict:
@@ -34,7 +68,8 @@ def extend_draft(research: dict, script: dict, writer, policy: dict) -> dict:
         if actual >= low and gap < 100:
             break
         words = round(gap / math.ceil(gap / 320))
-        focus = min(len(claims)-1, index * len(claims) // planned)
+        focus = (index * len(claims) // planned if index < planned
+                 else (index - planned) % len(claims))
         if retry:
             words = min(words, 240 if attempt == 2 else 160)
             focus = (focus + attempt - 1) % len(claims)
@@ -75,7 +110,7 @@ def extend_draft(research: dict, script: dict, writer, policy: dict) -> dict:
             elif text in additions:
                 reason = f"repeated accepted passage {additions.index(text) + 1}"
             else:
-                reason = ""
+                reason = _rejection(text, script["cold_open"], body, additions)
             if reason:
                 if attempt >= MAX_ATTEMPTS or call == MAX_CALLS:
                     raise ValueError(f"{reason} after {attempt} attempt{'s' if attempt != 1 else ''}")

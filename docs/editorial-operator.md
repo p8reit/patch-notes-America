@@ -37,3 +37,10 @@ edit up to eight passages with 350 replacement words total. Edit image direction
 separately. Review the entire resulting revision and its fresh checks before
 human approval. A truncated response saves no partial revision. A failed
 feedback request and an existing verification result can coexist.
+
+During 25-minute expansion, Studio retries proposals containing bracketed source
+IDs, Markdown emphasis, web addresses, a repeated opening or repeated runs of
+12 words. For proposals of 40 words or more, sharing at least 60% of consecutive
+three-word groups with one earlier passage also triggers a retry. This heuristic
+can flag repeated technical language and miss paraphrases. Review the full
+script. Exhausted retries leave the saved revision intact.
