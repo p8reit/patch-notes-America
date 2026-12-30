@@ -129,7 +129,12 @@ The disposable server reads installed models from a read-only volume without
 external networking. GPU 0 is shared. Queue monitoring cannot reserve it.
 If paused, leave Studio alone and repeat the same benchmark command with
 `--resume /path/printed/at/start` when idle. Refresh sudo first. Completed
-trials are reused and an interrupted trial starts over. The private directory
+trials are reused and an interrupted trial starts over on the same commit.
+After a Git update, an explicit resume of a paused run with matching profile,
+device mode and workload starts a fresh directory only if no trial had begun.
+The previous report stays intact. Start a new run if trials had begun.
+A failed Docker command reports the step, exit code and a fixed troubleshooting
+hint. Share that line without sending raw Docker errors or private prompts. The private directory
 holds report.txt and report.json. Exit 2 indicates a pause or usage error.
 Exit 1 indicates incomplete trials. Read quality scores even on exit 0.
 

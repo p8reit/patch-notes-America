@@ -218,6 +218,47 @@ def live(folder, report):
         run_trials(folder, report, request, lambda: ready(client))
 
 
+def process_failure(exc):
+    """Classify known commands without copying arguments, stderr or model data."""
+    args = exc.cmd if isinstance(exc.cmd, (list, tuple)) else []
+    if "nvidia-smi" in args:
+        step = "GPU telemetry"
+    elif "ps" in args:
+        step = "Studio container discovery"
+    elif "inspect" in args:
+        step = "Ollama image or volume inspection" if docker.OLLAMA in args else "Studio image inspection"
+    elif "stop" in args:
+        step = "disposable server cleanup"
+    elif "--entrypoint=/bin/ollama" in args:
+        step = "isolated Ollama startup"
+    elif docker.BENCH_CLIENT in args:
+        step = "isolated Ollama API client"
+    elif "--network=none" in args:
+        step = "read-only Studio idle check"
+    else:
+        step = "benchmark subprocess"
+    error = (exc.stderr or b"").lower()
+    hints = (
+        (b"sudo:", "Refresh sudo credentials with sudo -v."),
+        (b"permission denied", "Check Docker socket and mount permissions."),
+        (b"no such container", "Check the container is still running."),
+        (b"is not running", "Check whether the isolated server exited during startup."),
+        (b"no such image", "Check locally installed Docker images."),
+        (b"volume-subpath", "Check Docker support for volume-subpath and the models directory."),
+        (b"invalid mount", "Check Docker volume and read-only bind mount paths."),
+        (b"nvidia", "Check the NVIDIA container runtime and GPU access."),
+        (b"capabilities: [[gpu]]", "Check Docker GPU support."),
+        (b"sqlite3.", "Check read-only editorial database availability and schema."),
+        (b"connectionrefusederror", "The isolated Ollama API refused the connection."),
+        (b"timeout", "The isolated API timed out."),
+        (b"memory", "Check Docker memory limits and available RAM."),
+    )
+    default = ("The isolated API did not become ready." if docker.BENCH_CLIENT in args
+               and exc.returncode == 2 else "Check local Docker and device availability.")
+    hint = next((msg for marker, msg in hints if marker in error), default)
+    return f"Paused during {step} (exit {exc.returncode}). {hint}"
+
+
 def main(argv):
     parser = argparse.ArgumentParser(prog="studio-qualify benchmark", description=__doc__)
     parser.add_argument("--profile", choices=("screen", "tune", "grid"), default="tune")
@@ -244,10 +285,16 @@ def main(argv):
         if folder.parent != STATE.resolve() or not folder.name.startswith("benchmark-"):
             parser.error("Use the private benchmark directory printed by the previous run")
         report = json.loads((folder/"report.json").read_text())
-        if report["finished"] or any(report.get(k) != val for k, val in identity.items()):
+        if report["finished"] or any(report.get(k) != val for k, val in identity.items() if k != "commit"):
             parser.error("Completed run or changed inputs. Start a new benchmark.")
-        report.pop("pause", None)
-    else:
+        if report.get("commit") != identity["commit"]:
+            if report.get("trials") != [] or "in_progress" in report or "pause" not in report:
+                parser.error("Code changed after trials started. Start a new benchmark.")
+            print("Code changed before trial one. Preserving the paused report and starting fresh.")
+            args.resume = None
+        else:
+            report.pop("pause", None)
+    if not args.resume:
         folder = Path(tempfile.mkdtemp(prefix="benchmark-", dir=STATE))
         report = dict(**identity, started=datetime.now(timezone.utc).isoformat(),
                       revision_four_limits=bench.revision_four_limits(),
@@ -262,6 +309,11 @@ def main(argv):
             run_trials(folder, report, simulate, lambda: None)
         report["finished"] = True
         report["recommendation"] = bench.recommend(report)
+    except PermissionError as exc:
+        report["pause"] = ("Paused during Studio container discovery. Check Docker socket access and --sudo-docker."
+                           if exc.args == ("Docker socket",) else "Paused. Check local file and command permissions.")
+    except subprocess.CalledProcessError as exc:
+        report["pause"] = process_failure(exc)
     except (Exception, KeyboardInterrupt) as exc:
         report["pause"] = (str(exc) if isinstance(exc, Pause) else
                            f"Paused ({type(exc).__name__}). Check Docker access, idle Studio and model availability.")

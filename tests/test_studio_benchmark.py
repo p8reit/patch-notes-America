@@ -152,3 +152,50 @@ def test_busy_gpu_prevents_launch(monkeypatch):
     monkeypatch.setattr(docker, "isolated_server", lambda **kwargs: pytest.fail("started"))
     with pytest.raises(runner.Pause, match="GPU is busy"):
         runner.live(None, {"mode": "gpu"})
+
+
+@pytest.mark.parametrize("command,error,expected", [
+    (["nvidia-smi"], b"", "GPU telemetry"),
+    (["docker", "run", "--network=none"], b"sqlite3.OperationalError", "idle check"),
+    (["docker", "inspect", docker.OLLAMA], b"", "volume inspection"),
+    (["docker", "run", "--entrypoint=/bin/ollama"], b"invalid mount", "Ollama startup"),
+    (["docker", "run", docker.BENCH_CLIENT], b"", "did not become ready"),
+])
+def test_safe_process_error(command, error, expected):
+    exc = subprocess.CalledProcessError(2, command + ["PRIVATE"], stderr=error + b" PRIVATE")
+    message = runner.process_failure(exc)
+    assert expected in message and "exit 2" in message
+    assert "PRIVATE" not in message
+
+
+def test_only_empty_paused_checkpoint_can_restart_on_new_commit(tmp_path, monkeypatch):
+    monkeypatch.setattr(runner, "STATE", tmp_path)
+    monkeypatch.setattr(runner, "git", lambda *_: "new")
+    def fail(*_):
+        raise subprocess.CalledProcessError(125, ["docker", "run", "--entrypoint=/bin/ollama"],
+                                            stderr=b"nvidia PRIVATE")
+    monkeypatch.setattr(runner, "live", fail)
+    args = ["--live", "--device", "gpu"]
+    assert runner.main(args) == 2
+    original, = tmp_path.glob("*/report.json")
+    data = json.loads(original.read_text())
+    assert "NVIDIA" in data["pause"] and "PRIVATE" not in original.read_text()
+    monkeypatch.setattr(runner, "git", lambda *_: "newer")
+    args.extend(["--resume", str(original.parent)])
+    assert runner.main(args) == 2
+    assert len(list(tmp_path.glob("*/report.json"))) == 2
+    assert json.loads(original.read_text()) == data
+    for update in (dict(in_progress={}), dict(trials=[{}]), dict(mode="cpu"), dict(finished=True)):
+        original.write_text(json.dumps(dict(data, **update)))
+        with pytest.raises(SystemExit):
+            runner.main(args)
+
+
+def test_docker_permission_hint(tmp_path, monkeypatch):
+    monkeypatch.setattr(runner, "STATE", tmp_path)
+    def denied(*_):
+        raise PermissionError("Docker socket")
+    monkeypatch.setattr(runner, "live", denied)
+    assert runner.main(["--live", "--device", "gpu"]) == 2
+    saved, = tmp_path.glob("*/report.json")
+    assert "--sudo-docker" in json.loads(saved.read_text())["pause"]
