@@ -1,4 +1,4 @@
-"""Optional local Docker adapters. No production exec, network access or GPU leases."""
+"""Local Docker adapters. Separate networkless model process, CPU unless opted in."""
 from contextlib import contextmanager
 import json
 from pathlib import Path
@@ -12,8 +12,8 @@ USE_SUDO = False
 SOCKET = "unix:///var/run/docker.sock"
 OLLAMA = "patch-notes-america-ollama-1"
 MODEL = "gemma3:12b"
-LOCKDOWN = ["--pull=never", "--runtime=runc", "--read-only", "--cap-drop=ALL",
-            "--security-opt=no-new-privileges", "--env", "NVIDIA_VISIBLE_DEVICES=void"]
+ISOLATION = ["--pull=never", "--read-only", "--cap-drop=ALL", "--security-opt=no-new-privileges"]
+LOCKDOWN = [*ISOLATION, "--runtime=runc", "--env", "NVIDIA_VISIBLE_DEVICES=void"]
 
 
 def docker(*args, data=None, timeout=30):
@@ -97,23 +97,96 @@ class ReplayWriter:
 
 
 @contextmanager
-def cpu_writer(metrics):
+def isolated_server(*, gpu=False):
     image = studio_image()
     model_image = docker("inspect", "--format", "{{.Image}}", OLLAMA)
     mounts = json.loads(docker("inspect", "--format", "{{json .Mounts}}", OLLAMA))
     volume, = [m["Name"] for m in mounts if m["Type"] == "volume" and m["Destination"] == "/root/.ollama"]
     if not re.fullmatch(r"[a-zA-Z0-9_.-]+", volume) or not re.fullmatch("sha256:[0-9a-f]{64}", model_image):
         raise RuntimeError("Unexpected Ollama storage")
-    server = docker("run", "--rm", "-d", *LOCKDOWN, "--network=none", "--cpus=2",
+    runtime = [*ISOLATION, "--gpus=device=0"] if gpu else LOCKDOWN
+    server = docker("run", "--rm", "-d", *runtime, "--network=none", "--cpus=2",
                     "--memory=16g", "--memory-swap=16g", "--tmpfs=/tmp:exec",
                     "--tmpfs=/root/.ollama", "--env=OLLAMA_MODELS=/models",
                     "--env=OLLAMA_HOST=127.0.0.1:11434", "--env=OLLAMA_NO_CLOUD=1",
-                    "--env=OLLAMA_NOPRUNE=1", "--mount",
+                    "--env=OLLAMA_MAX_LOADED_MODELS=1", "--env=OLLAMA_NOPRUNE=1", "--mount",
                     f"type=volume,src={volume},dst=/models,volume-subpath=models,readonly,volume-nocopy",
                     "--entrypoint=/bin/ollama", model_image, "serve")
     if not re.fullmatch("[0-9a-f]{64}", server):
         raise RuntimeError("Unexpected replay container ID")
     try:
-        yield ReplayWriter(server, image, metrics)
+        yield server, image, model_image
     finally:
-        docker("stop", "--timeout=10", server)
+        try:
+            docker("stop", "--timeout=10", server)
+        except subprocess.CalledProcessError as exc:
+            if b"No such container" not in (exc.stderr or b""):
+                raise
+
+
+@contextmanager
+def cpu_writer(metrics):
+    with isolated_server() as (server, image, _):
+        yield ReplayWriter(server, image, metrics)
+
+
+# Runs inside the isolated Ollama network namespace. Never send benchmark
+# requests through the production endpoint or return arbitrary server logs.
+BENCH_CLIENT = """
+import json, sys, time, http.client
+
+def fetch(path, body=None):
+    conn = http.client.HTTPConnection("127.0.0.1", 11434, timeout=600 if body else 3)
+    try:
+        conn.request("POST" if body else "GET", "/api/"+path, body, {"Content-Type":"application/json"})
+        res = conn.getresponse()
+        data = res.read(2000001)
+        if res.status != 200:
+            return {"http":res.status}
+        if len(data) > 2000000:
+            raise ValueError("response too large")
+        return json.loads(data)
+    finally:
+        conn.close()
+
+payload = sys.stdin.buffer.read()
+if not payload:
+    for attempt in range(30):
+        try:
+            version = fetch("version")["version"]
+            break
+        except OSError:
+            time.sleep(1)
+    else:
+        sys.exit(2)
+    tags = fetch("tags")["models"]
+    print(json.dumps({"version":version,"models":{m["name"]:m["digest"] for m in tags}}))
+else:
+    answer = fetch("chat", payload)
+    loaded = fetch("ps")["models"]
+    print(json.dumps({"answer":answer,"loaded":loaded}))
+"""
+
+
+def benchmark_client(server, image, payload=None):
+    body = json.dumps(payload).encode() if payload else b""
+    return json.loads(docker("run", "--rm", "-i", *LOCKDOWN, "--network=container:"+server,
+                             "--entrypoint=python", image, "-I", "-S", "-B", "-c", BENCH_CLIENT,
+                             data=body, timeout=650))
+
+
+def idle_check(image, root):
+    # Read the bind mount in a disposable client, never inside Studio.
+    source = "__name__ = 'idle_probe'\n" + Path(__file__).with_name("check_studio_idle.py").read_text()
+    source += """
+from contextlib import redirect_stdout
+from io import StringIO
+with redirect_stdout(StringIO()):
+    work = inspect_workers(Path('/snapshot'))
+    with closing(sqlite3.connect('file:/snapshot/render.sqlite3?mode=ro', uri=True)) as db:
+        enabled = db.execute("SELECT enabled FROM render_policy WHERE id=1").fetchone()[0]
+print('busy' if work or enabled else 'idle')
+"""
+    return docker("run", "--rm", "-i", *LOCKDOWN, "--network=none",
+                  "--mount", f"type=bind,src={root},dst=/snapshot,readonly",
+                  "--entrypoint=python", image, "-I", "-S", "-B", "-", data=source.encode()) == "idle"

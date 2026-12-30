@@ -225,7 +225,10 @@ def execute(args, folder):
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+    if sys.argv[1:2] == ["benchmark"]:
+        from scripts.studio_benchmark import main as benchmark
+        return benchmark(sys.argv[2:])
+    parser = argparse.ArgumentParser(description=__doc__, epilog="For Phase 2 use ./studio-qualify benchmark --help")
     parser.add_argument("command", choices=["run", "test", "diagnose", "replay-failures", "report"],
                         nargs="?", default="run")
     source = parser.add_mutually_exclusive_group()

@@ -1,0 +1,154 @@
+"""Phase 2 uses disposable data and simulated inference in CI."""
+import json
+from pathlib import Path
+import subprocess
+import os
+import pytest
+
+from scripts import qualification_benchmark as b
+from scripts import studio_benchmark as runner
+from scripts import qualification_docker as docker
+
+
+def measured(payload, call):
+    raw = runner.simulate(payload, call)
+    # Give Llama the shorter simulated inference time.
+    call.update(seconds=4, prompt_eval_count=1024, eval_count=150, peak_mib=8000, vram_bytes=1024,
+                eval_duration=2_000_000_000 if payload["model"] == b.MODELS[0] else 1_000_000_000,
+                prompt_eval_duration=500_000_000)
+    return raw
+
+
+@pytest.mark.parametrize("profile,expected", [("screen", 2), ("tune", 16), ("grid", 56)])
+def test_comparable_corpus_and_resumption(profile, expected):
+    rows = []
+    for setting in b.sequence(profile, rows):
+        rows.append(b.trial(setting, measured, lambda _: None))
+    assert len(rows) == expected
+    assert len({tuple(row["settings"].values()) for row in rows}) == expected
+    assert all(row["correct"] == 24 and row["complete"] for row in rows)
+    assert all(sum(c["count"] for c in r["calls"]) == 24 for r in rows)
+    for split in (0, 1, len(rows)//2, len(rows)-1, len(rows)):
+        partial = rows[:split]
+        for setting in b.sequence(profile, partial):
+            assert setting == rows[len(partial)]["settings"]
+            partial.append(rows[len(partial)])
+        assert partial == rows
+    if profile != "screen":
+        for model in b.MODELS:
+            for key, values in (("context", b.CONTEXTS), ("batch", b.BATCHES),
+                                ("temperature", b.TEMPERATURES)):
+                assert {r["settings"][key] for r in rows if r["settings"]["model"] == model} == set(values)
+
+
+def test_failures_are_not_fast_wins():
+    outcomes = []
+    for answer in (b'{"done":true,"done_reason":"length"}', b'invalid'):
+        def fail(payload, call):
+            call["seconds"] = 0.01
+            return answer
+        row = b.trial(b.config(b.MODELS[0]), fail, lambda calls: None)
+        assert row["failures"] == 1 and not row["complete"]
+        outcomes.append(row)
+    complete = b.trial(b.config(b.MODELS[0]), measured, lambda _: None)
+    assert min([*outcomes, complete], key=b.rank) is complete
+
+
+def test_grading_uses_exact_ids_and_grounded_evidence():
+    packet = next(b.packets(4))
+    rows = [dict(kind="contradiction", severity="blocking", reason="Different quantity",
+                 passage_id="p2", evidence_ref="e1"),
+            dict(kind="unsupported", severity="blocking", reason="Extra", passage_id="p4", evidence_ref="")]
+    assert b.score(json.dumps({"findings": rows}), packet) == dict(
+        missed=["p3"], false_positives=["p4"], wrong_evidence_or_kind=["p2"])
+    rows[0]["evidence_ref"] = "e999"
+    with pytest.raises(ValueError):
+        b.score(json.dumps({"findings": rows}), packet)
+
+
+def test_recommendation_requires_live_confirmed_quality():
+    rows = []
+    for setting in b.sequence("tune", rows):
+        rows.append(b.trial(setting, measured, lambda _: None))
+    report = dict(mode="gpu", finished=True, profile="tune", trials=rows)
+    assert b.recommend(report)["configuration"]["model"] == "llama3.1:8b"
+    for mode in ("simulation", "cpu"):
+        assert b.recommend(dict(report, mode=mode)) is None
+    assert b.recommend(dict(report, finished=False)) is None
+    rows[-1]["correct"] = 23
+    assert b.recommend(report)["configuration"]["model"] == "gemma3:12b"
+    repeat = next(r for r in rows if r["settings"]["seed"] == 73)
+    repeat["calls"][0]["vram_bytes"] = 0
+    assert b.recommend(report) is None
+
+
+def test_checkpoint_restart_and_busy_guard(tmp_path):
+    report = dict(mode="cpu", profile="screen", trials=[], finished=False)
+    def pause():
+        if report["trials"]:
+            raise runner.Pause("busy")
+    with pytest.raises(runner.Pause):
+        runner.run_trials(tmp_path, report, measured, pause)
+    saved = json.loads((tmp_path/"report.json").read_text())
+    assert len(saved["trials"]) == 1
+    runner.run_trials(tmp_path, saved, measured, lambda: None)
+    assert len(saved["trials"]) == 2
+    assert saved["trials"][0] == report["trials"][0]
+
+
+def test_cli_simulation_is_offline_and_unranked(tmp_path):
+    exe = Path(__file__).resolve().parents[1]/"studio-qualify"
+    result = subprocess.run([exe, "benchmark"], cwd=tmp_path, env=dict(os.environ, HOME=str(tmp_path)),
+                            capture_output=True, text=True, timeout=20)
+    assert result.returncode == 0
+    assert "SIMULATION ONLY" in result.stdout and "No GPU configuration recommended" in result.stdout
+    path, = tmp_path.rglob("report.json")
+    data = json.loads(path.read_text())
+    assert data["finished"] and not data["recommendation"]
+    assert "narration" not in path.read_text()
+    assert path.stat().st_mode & 0o077 == 0
+
+
+def test_queue_or_scheduled_work_prevents_model_start(monkeypatch):
+    monkeypatch.setattr(docker, "studio_image", lambda: "image")
+    monkeypatch.setattr(runner, "queue_idle", lambda: True)
+    monkeypatch.setattr(docker, "idle_check", lambda *_: False)
+    monkeypatch.setattr(docker, "isolated_server", lambda **kwargs: pytest.fail("inference admitted"))
+    with pytest.raises(runner.Pause, match="busy"):
+        runner.live(None, {"mode":"gpu"})
+
+
+def test_model_identity_context_and_cpu_fallback(monkeypatch):
+    monkeypatch.setattr(runner, "queue_idle", lambda: True)
+    monkeypatch.setattr(runner, "gpu_sample", lambda: dict(used=9000, utilization=50))
+    model = b.MODELS[0]
+    info = dict(name=model, digest="verified", size=100, size_vram=0, context_length=8192)
+    monkeypatch.setattr(docker, "benchmark_client", lambda *_: dict(answer={}, loaded=[info]))
+    payload = dict(model=model, options=dict(num_ctx=16384))
+    def run():
+        return runner.measured_request("server", "image", True, {model:"verified"}, payload, {})
+    with pytest.raises(runner.Pause, match="placement"):
+        run()
+    info.update(size_vram=80)
+    with pytest.raises(runner.Pause, match="context"):
+        run()
+    info.update(context_length=16384, digest="unexpected")
+    with pytest.raises(runner.Pause, match="identity"):
+        run()
+
+
+def test_revision_four_context_lower_bound():
+    limits = b.revision_four_limits()
+    assert [r["fits_prompt"] for r in limits] == [False, True, True]
+    assert [r["remaining_after_observed_tokens"] for r in limits] == [-8192, -4096, 0]
+    assert all(r["ruled_out_for_unsplit_request"] for r in limits)
+
+
+def test_busy_gpu_prevents_launch(monkeypatch):
+    monkeypatch.setattr(docker, "studio_image", lambda: "image")
+    monkeypatch.setattr(runner, "ready", lambda image: None)
+    monkeypatch.setattr(runner, "gpu_sample", lambda: dict(
+        name="GPU", driver="test", total_mib=12288, utilization=70))
+    monkeypatch.setattr(docker, "isolated_server", lambda **kwargs: pytest.fail("started"))
+    with pytest.raises(runner.Pause, match="GPU is busy"):
+        runner.live(None, {"mode": "gpu"})

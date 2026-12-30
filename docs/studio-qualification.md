@@ -109,3 +109,49 @@ Exit 0 means requested checks completed. Studio findings may still block an
 episode. Exit 1 signals fixture regression, 2 an incomplete check or invalid
 input, 3 a completed model replay with blocking findings. Inspect the last
 report before changing anything. No successful result clears a Studio gate.
+
+## Phase 2 model benchmarking and tuning
+
+Install from Git as above. Check the saved episode first, then use an idle
+window on TowerDoom. Leave Studio running and avoid submitting other work.
+
+```bash
+sudo -v && ./studio-qualify diagnose --sudo-docker
+sudo -v && ./studio-qualify benchmark --live --device gpu --sudo-docker
+./studio-qualify report
+```
+
+Without both live and device flags the default command simulates answers.
+Use CPU for compatibility checks only. Live runs require both existing Ollama
+tags, the running candidate, an idle queue on port 8083 and automatic rendering
+off. GPU runs also require Docker GPU access and nvidia-smi on the WSL path.
+The disposable server reads installed models from a read-only volume without
+external networking. GPU 0 is shared. Queue monitoring cannot reserve it.
+If paused, leave Studio alone and repeat the same benchmark command with
+`--resume /path/printed/at/start` when idle. Refresh sudo first. Completed
+trials are reused and an interrupted trial starts over. The private directory
+holds report.txt and report.json. Exit 2 indicates a pause or usage error.
+Exit 1 indicates incomplete trials. Read quality scores even on exit 0.
+
+| Profile | Trials | Comparison |
+| --- | ---: | --- |
+| `--profile screen` | 2 | One baseline per model |
+| `--profile tune` (default) | 16 | Optimize one setting at a time, repeat each finalist |
+| `--profile grid` | 56 | All combinations plus both repeats |
+
+Each trial checks 12 supported statements, six contradictions and six
+unsupported claims against fictional evidence with Studio's verification
+parser. Compare Gemma 3 12B and Llama 3.1 8B at 8192, 12288 and 16384 tokens,
+temperatures 0.1, 0.2 and 0.4 and batches of 4, 8 and 12 passages.
+Ranking favors completion, coverage, fewer misses, correct evidence and issue
+type, then fewer false alarms before inference time. Timing uses Ollama prompt
+and generation durations, excluding model loads. Cache effects can influence
+timings. Sampled peak memory includes other GPU users and may miss short peaks.
+The JSON records model residency separately. Partial GPU offload is possible.
+
+A short-batch suggestion requires measured GPU results, a completed trial for
+each model and a perfect finalist on both seeds. It changes no settings.
+Revision 4 reached 11,615 prompt plus 4,769 generated tokens before truncating.
+The context table uses that historical lower bound, not a new long-input run.
+Keep dense reviews split. Validate finalists against real long-form evidence
+and a full 25-minute episode before considering any production change.

@@ -606,3 +606,8 @@ regressions use no external services. Optional live replay connects only
 to a separate local CPU model in a disposable Docker network namespace.
 Private cases and diagnostic reports are outside the repository and Studio
 storage. Results cannot approve, render or release episodes.
+
+The optional Phase 2 benchmark uses fictional verification cases and a
+disposable Ollama server with read-only model access. Explicit GPU runs
+share device 0 and monitor the Studio queue. Private benchmark reports
+also serve as resume checkpoints. Recommendations require human review.
