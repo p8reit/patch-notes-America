@@ -167,3 +167,12 @@ def test_failure_explains_missing_evidence_without_exposing_exception(tmp_path):
     assert "valid source passage" in state["check"]["reason"]
     assert "PRIVATE" not in json.dumps(state)
     assert post(c, path, state, "approve", confirmed=True, autoRender=False).status_code == 409
+
+
+def test_feedback_http_status_only(tmp_path, monkeypatch):
+    client, ws, path = prepare(tmp_path)
+    row = dict(stage="script", status="failed", feedback="Improve", detail="Local Ollama HTTP 400")
+    monkeypatch.setattr(ws.feedback, "records", lambda key: [row])
+    assert client.get(path+"/state").json()["feedbackFailure"] == row["detail"]
+    row["detail"] += " private response"
+    assert client.get(path+"/state").json()["feedbackFailure"] == ""

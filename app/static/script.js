@@ -189,7 +189,7 @@ function review(){
     html+='<div id="verificationProgress">'+verificationProgress(c)+'</div>';
   if(['pending','running'].includes(c.status)||data.pending)html+='<p>Editing resumes after Studio finishes. The page updates automatically.</p>';
   if(!data.verifier||!data.writer)html+='<p class="warn">Check the local verification worker. Approval requires completed checks.</p>';
-  if(['failed','interrupted','stale'].includes(data.feedback[0]?.status))html+='<p class="warn">Revision request unsuccessful. See Changes, then edit or retry.</p>';
+  if(['failed','interrupted','stale'].includes(data.feedback[0]?.status))html+=`<p class="warn">Revision request unsuccessful. ${escapeText(data.feedbackFailure || "")} See Changes, then edit or retry.</p>`;
   findings.forEach((f,i)=>{
     const match=matches(f.quote).length;
     html+=`<div class="finding"><span class="${f.severity==='blocking'?'warn':'muted'}">${f.severity==='blocking'?'Blocking':'Advisory'}</span>

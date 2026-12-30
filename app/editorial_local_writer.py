@@ -62,7 +62,9 @@ def request_structured(writer, prompt, schema):
 
 def request_payload(model, context, prompt, schema=None):
     num_predict = 8192
-    if schema == EXPANSION_RESPONSE_SCHEMA:
+    if isinstance(schema, dict) and schema.get("required") == ["cold_open"]:
+        num_predict = 512
+    elif schema == EXPANSION_RESPONSE_SCHEMA:
         num_predict = 1024
     elif isinstance(schema, dict) and schema.get("required") == ["edits"]:
         num_predict = 2048

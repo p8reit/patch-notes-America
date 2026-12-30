@@ -1021,6 +1021,10 @@ def review_and_correct(research, script, writer, corrections=MAX_CORRECTIONS, *,
     return script, reports
 
 
+def opening_only(feedback):
+    return bool(re.match(r"^revise only the cold open(?:ing)?[.!:](?:\s|$)", feedback.strip(), re.I))
+
+
 def verify_episode(store,episode_id,version,writer,model,corrections=MAX_CORRECTIONS):
     """Review exact revision; save corrections optimistically, never approve."""
     episode,state,payloads = store.get(episode_id)
@@ -1036,7 +1040,14 @@ def verify_episode(store,episode_id,version,writer,model,corrections=MAX_CORRECT
         corrections=0
     policy = load_policy()
     bounds = duration_bounds(script, policy)
-    if (corrections and script.get("target_minutes") == 25 and bounds
+    focused = (script.get("target_minutes") == 25
+               and opening_only((script.get("editor_feedback") or {}).get("request", ""))
+               and callable(getattr(writer, "structured", None)))
+    if focused:
+        # Review every field but do not expand or rewrite outside the requested edit.
+        findings = review_script(research, script, writer, batched=True)
+        reports = [{"digest": fingerprint(script), "findings": findings}]
+    elif (corrections and script.get("target_minutes") == 25 and bounds
             and bounds[0] < bounds[1] and callable(getattr(writer, "structured", None))):
         # One bounded repair, followed by review only. Never request a full rewrite.
         stage = "Expansion"

@@ -297,3 +297,32 @@ def test_expansion_rotates_focus_after_plan(tmp_path, monkeypatch):
     with pytest.raises(ValueError, match="still short"):
         verification.verify_episode(store, key, 3, writer, "local")
     assert focuses[13:16] == ["Topic 0", "Topic 1", "Topic 2"]
+
+
+def test_opening_isolated_and_reviewed(tmp_path, monkeypatch):
+    from app.editorial_local_writer import request_payload
+    from app.editorial_verification import verify_episode
+
+    store, key = episode(tmp_path, monkeypatch, 1051)
+    original = store.get(key)[2]["script"]
+    writer = Writer()
+    writer.model = "test"
+    review = writer.structured
+    from app.editorial_feedback import revise_from_feedback
+
+    def opening(prompt, schema):
+        assert schema["required"] == ["cold_open"]
+        assert "start0" not in prompt and "Topic 0" in prompt
+        assert request_payload("test", 16384, prompt, schema)["options"]["num_predict"] == 512
+        return json.dumps({"cold_open": "What changed?"})
+
+    writer.structured = opening
+    revise_from_feedback(store, key, 3, Stage.SCRIPT,
+                         "Revise only the cold opening. Keep it under 80 words.", writer)
+    writer.structured = review
+    result = verify_episode(store, key, 4, writer, "test")
+    ep, state, data = store.get(key)
+    assert ep["version"] == 4 and not state.approved(Stage.SCRIPT)
+    assert data["script"]["transcript"] == original["transcript"]
+    assert data["script"]["cold_open"] == "What changed?"
+    assert result["status"] == "attention" and writer.batches and not writer.additions

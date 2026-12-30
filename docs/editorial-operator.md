@@ -44,3 +44,10 @@ IDs, Markdown emphasis, web addresses, a repeated opening or repeated runs of
 three-word groups with one earlier passage also triggers a retry. This heuristic
 can flag repeated technical language and miss paraphrases. Review the full
 script. Exhausted retries leave the saved revision intact.
+
+For a 25-minute script with the structured local writer, begin feedback with
+“Revise only the cold opening.” Include “Keep it under 80 words.” for a
+79-word maximum. Studio sends the opening, supported claim statements and
+your instructions. It validates the replacement, then checks the full revision
+without automatic rewrites. Other findings remain blocking. Script Desk can
+display the HTTP status for new Ollama rejections without the response body.

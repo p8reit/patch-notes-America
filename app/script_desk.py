@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from difflib import SequenceMatcher
 import json
+import re
 
 from app.editorial_local_writer import load_policy
 from app.editorial_script_quality import speaking_rate
@@ -94,6 +95,9 @@ def desk_state(ws: Workspace, anchor: str, *, full: bool = True) -> dict:
     writing = next((j for j in ws.queue.list() if j["episode"] == key
                     and (j["status"] in ACTIVE or j["version"] == episode["version"])), None)
     feedback = [f for f in ws.feedback.records(key) if f["stage"] == "script"]
+    failure = feedback[0].get("detail", "") if feedback else ""
+    if not re.fullmatch(r"Local Ollama HTTP [45][0-9]{2}", failure):
+        failure = ""
     policy = load_policy()
     script = payloads.get("script", {})
     host = script.get("host", policy["default_host"])
@@ -105,6 +109,7 @@ def desk_state(ws: Workspace, anchor: str, *, full: bool = True) -> dict:
         "writer": bool(ws.writer), "verifier": ws.verification.enabled(),
         "writing": {k: writing[k] for k in ("status", "due", "minutes", "id")} if writing else {},
         "pending": ws.feedback.pending(key),
+        "feedbackFailure": failure,
         "feedback": [{k: f[k] for k in ("status", "feedback")} for f in feedback[:4]],
         "check": _review(ws, key, rev, research.digest),
         "host": host, "format": script.get("format", "hotfix"),

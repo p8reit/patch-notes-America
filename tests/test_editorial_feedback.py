@@ -92,3 +92,32 @@ def test_long_feedback_atomic_passage_edits(tmp_path, truncate):
         assert episode["version"] == 5
         assert data["script"]["transcript"] == "Repeated sentence. Keep this. New ending."
         assert "verification_corrected" not in data["script"]
+
+
+@pytest.mark.parametrize("reply", [{"cold_open": "word " * 80}, {"cold_open": "*word*"},
+                                    {"cold_open": "Question?", "transcript": "Overwrite"}])
+def test_opening_rejects_invalid_edits(reply):
+    from app.editorial_feedback import revise_long_script
+    writer = Writer()
+    writer.structured = lambda *_: json.dumps(reply)
+    with pytest.raises(ValueError, match="Opening exceeds|Invalid opening"):
+        revise_long_script({"claims": [{"status": "supported", "statement": "Claim"}]},
+                           dict(host="Wade Mercer", target_minutes=25, cold_open="Hi"),
+                           "Revise only the cold opening. Keep it under 80 words.", writer)
+
+
+def test_feedback_status_redacted(tmp_path):
+    import httpx
+    ws, key = prepared(tmp_path)
+
+    def reject(*args):
+        try:
+            httpx.Response(400, request=httpx.Request("POST", "http://private"),
+                           text="private").raise_for_status()
+        except httpx.HTTPStatusError as exc:
+            raise ValueError("Local Ollama request failed") from exc
+
+    ws.feedback.writer.structured = reject
+    ws.feedback.enqueue(key, 3, Stage.SCRIPT, "Change intro")
+    assert ws.feedback.tick()
+    assert ws.feedback.records(key)[0]["detail"] == "Local Ollama HTTP 400"
