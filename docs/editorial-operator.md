@@ -60,3 +60,9 @@ evidence and the other lines of its batch as context. Every group must finish
 before Studio accepts the report. Script Desk shows when smaller groups are
 being checked. For a failed opening-only revision, choose **Retry verification**
 on the existing revision. A new feedback request would create another edit.
+
+When a batched production review still cites the wrong passage after the
+group retry and the quote matches two or three other targets, Studio reviews
+the cited passage and each matching occurrence separately. It checks the
+remaining targets together. The other lines remain available as context.
+No finding is automatically reassigned. An invalid follow-up blocks approval.

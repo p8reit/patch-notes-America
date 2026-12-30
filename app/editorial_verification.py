@@ -45,6 +45,12 @@ PASSAGE_FINDINGS_SCHEMA = {
 class MisquotedPassage(ValueError):
     """The cited sentence appears elsewhere in the script."""
 
+    def __init__(self, cited_id, matches):
+        self.cited_id = cited_id
+        self.matches = tuple(matches)
+        super().__init__(f"Quoted script sentence belongs to another passage, not {cited_id}; "
+                         f"check candidate IDs {matches[:3]} and cite only the relevant claim")
+
 
 class InvalidVerificationResponse(ValueError):
     """The reviewer exhausted its bounded validation retry, not a verified defect."""
@@ -307,8 +313,7 @@ def parse_findings(raw, script, passages=None, evidence=None):
             if (cited and cited[1] not in passage["text"]
                     and any(cited[1] in field for field in fields)):
                 matches = [key for key, row in passages.items() if cited[1] in row["text"]]
-                raise MisquotedPassage(f"Quoted script sentence belongs to another passage, not {finding['passage_id']}; "
-                                 f"check candidate IDs {matches[:3]} and cite only the relevant claim")
+                raise MisquotedPassage(finding["passage_id"], matches)
             if kind == "contradiction":
                 # Python attaches the exact text; the model only selects its ID.
                 source = (evidence or {}).get(ref)
@@ -654,7 +659,7 @@ def review_script(research, script, writer, *, preview=False, batched=False):
         elif len(batches) > 1:
             context = (f"Review part {index} of {len(batches)-1}. Only flag defects in these passages. "
                        "Do not infer missing context, CTA or conclusion from absent sections. ")
-        progress(stage="review", batch=index, batches=len(batches), retry=False, group=0, splitDepth=0,
+        progress(stage="review", batch=index, batches=len(batches), retry=False, group=0, splitDepth=0, quoteGroup=0,
                  edges=len(batches) > 1 and index == len(batches))
         for finding in _review_with_length_recovery(writer, context + prefix, review_research, metadata,
                                      batch, evidence, policy, script, preview, paragraphs, contexts,
@@ -673,7 +678,7 @@ def _review_with_length_recovery(writer, prefix, research, metadata, passages, e
         targets = {k: passages[k] for k in keys[start:end]}
         guidance = ""
         if depth:
-            progress(retry=False, group=0, splitDepth=depth)
+            progress(retry=False, group=0, splitDepth=depth, quoteGroup=0)
             guidance = ("Review only IDs in passages. Other lines in surrounding_passages "
                         "are context only. Keep reasons concise without dropping findings. ")
         try:
@@ -688,6 +693,35 @@ def _review_with_length_recovery(writer, prefix, research, metadata, passages, e
         return review(start, middle, depth + 1) + review(middle, end, depth + 1)
 
     return review(0, len(keys), 0)
+
+
+def _review_duplicate_quote(structured, prefix, data, script, targets, evidence, error):
+    """Re-audit the failed group without transferring a finding between occurrences."""
+    if not 2 <= len(error.matches) <= 3:
+        raise InvalidVerificationResponse(str(error)) from error
+    isolated = {error.cited_id, *error.matches}
+    groups = [{k: v} for k, v in targets.items() if k in isolated]
+    remaining = {k: v for k, v in targets.items() if k not in isolated}
+    if remaining:
+        groups.append(remaining)
+    packet = json.loads(data)
+    context = {**packet.get("surrounding_passages", {}), **packet["passages"]}
+    findings = []
+    for index, group in enumerate(groups, 1):
+        progress(quoteGroup=index, quoteGroups=len(groups))
+        packet["passages"] = group
+        packet["surrounding_passages"] = {k: v for k, v in context.items() if k not in group}
+        packet["lexical_matches"] = evidence_matches(group, evidence)
+        prompt = (prefix + "Review only IDs in passages. Repeated lines in surrounding_passages "
+                  "are context only. Check attribution and qualifications for each occurrence. "
+                  "Describe defects without quoting the script. Do not transfer a finding from "
+                  "another occurrence.\nINPUT JSON:\n" + json.dumps(packet, ensure_ascii=False))
+        raw = structured(prompt, review_schema(group, evidence))
+        try:
+            findings.extend(parse_findings(raw, script, group, evidence))
+        except ValueError as invalid:
+            raise InvalidVerificationResponse(str(invalid)) from invalid
+    return findings
 
 
 def _review_batch(writer, prefix, review_research, metadata, passages, evidence, policy, script,
@@ -732,7 +766,7 @@ def _review_batch(writer, prefix, review_research, metadata, passages, evidence,
             middle = len(keys) // 2
             findings = []
             for group, ids in enumerate((keys[:middle], keys[middle:]), 1):
-                progress(group=group)
+                progress(group=group, quoteGroup=0)
                 targets = {key: passages[key] for key in ids}
                 focus = ("A previous review cited the wrong passage. Review every target ID "
                          "below. Other passages are context only. Report findings only for "
@@ -742,6 +776,9 @@ def _review_batch(writer, prefix, review_research, metadata, passages, evidence,
                                  review_schema(targets, evidence))
                 try:
                     findings.extend(parse_findings(raw, script, targets, evidence))
+                except MisquotedPassage as error:
+                    findings.extend(_review_duplicate_quote(
+                        structured, prefix, data, script, targets, evidence, error))
                 except ValueError as error:
                     raise InvalidVerificationResponse(str(error)) from error
     if preview and findings:

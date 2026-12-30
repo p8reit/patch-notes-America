@@ -359,3 +359,46 @@ def test_batched_review_token_limit(failure):
         with pytest.raises(IncompleteModelResponse):
             verification.review_script(research, script, Reviewer(), batched=True)
     assert len(calls) == (1 if failure == "not completed" else 7)
+
+
+@pytest.mark.parametrize("bad", [None, "quote", "outside", "evidence"])
+def test_revision_four_duplicate_occurrences_rechecked_independently(bad):
+    quote = "This exact sentence is repeated across several parts of the narration."
+    passages = {f"p{i}": dict(field="transcript", text=quote if i in (279, 287)
+                             else f"Distinct observation {i}.") for i in range(278, 300)}
+    script = {"transcript": " ".join(p["text"] for p in passages.values())}
+    calls = []
+
+    class Reviewer:
+        def structured(self, prompt, schema):
+            data = json.loads(prompt.split("INPUT JSON:\n")[1])
+            ids = schema["properties"]["findings"]["items"]["properties"]["passage_id"]["enum"]
+            calls.append(ids)
+            assert {**data["passages"], **data.get("surrounding_passages", {})} == passages
+            if 4 <= len(calls) <= 7:
+                assert list(data["passages"]) == ids
+            item = dict(passage_id=ids[0], kind="unsupported", severity="blocking",
+                        evidence_ref="", reason="Check " + ids[0])
+            if len(calls) <= 3 or (bad == "quote" and len(calls) == 4):
+                item["reason"] = f'The script says "{quote}"'
+            if len(calls) == 5 and bad == "outside":
+                item["passage_id"] = "p287"
+            if len(calls) == 6 and bad == "evidence":
+                item["evidence_ref"] = "unknown"
+            return json.dumps({"findings": [item]})
+
+    def review():
+        return verification._review_batch(Reviewer(), "", {}, {}, passages, {}, {}, script,
+                                          False, [], {}, batched=True)
+
+    if bad:
+        with pytest.raises(verification.InvalidVerificationResponse):
+            review()
+        assert len(calls) == {"quote": 4, "outside": 5, "evidence": 6}[bad]
+    else:
+        result = review()
+        assert calls[3:6] == [["p278"], ["p279"], ["p287"]]
+        assert sorted(k for group in calls[3:] for k in group) == sorted(passages)
+        assert [f["reason"] for f in result] == [
+            "Check p278", "Check p279", "Check p287", "Check p280", "Check p289"]
+        assert all(f["severity"] == "blocking" for f in result)
