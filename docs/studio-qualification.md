@@ -1,0 +1,111 @@
+# Studio V2 qualification harness
+
+Production remains on hold. These commands never approve, render, publish,
+retry Studio jobs, restart services or replace their containers. A harness
+pass leaves every human checkpoint in place. Use the checkout for all tuning,
+then stage a candidate only when it is ready for full live qualification.
+
+## Install and run from Git on TowerDoom
+
+Use the existing Ubuntu WSL checkout. Python 3.10+ with SQLite and Git suffice
+for deterministic checks. No pip install, Compose rebuild or venv is needed.
+
+```bash
+cd ~/repos/patch-notes-v2-clean &&
+test "$(git branch --show-current)" = integration/studio-v2 &&
+git pull --ff-only origin integration/studio-v2 &&
+sudo -v && ./studio-qualify run --sudo-docker
+```
+
+Run as your normal account. The optional Docker flag allows cached sudo
+credentials for Docker only. The reader first opens local SQLite files with
+mode=ro and query_only. For the default directory only, if access fails,
+it can use the running candidate's image in a separate networkless container
+with a read-only directory mount. It does not execute inside Studio.
+The default source is `~/repos/patch-notes-v2-acceptance/data/editorial`.
+For a standalone Git checkout, run `./studio-qualify test`. Running
+`./studio-qualify run` with no default source and no Docker flag explicitly
+reports fixture-only coverage. Use `diagnose` to require a source.
+
+## Daily commands
+
+| Command | What runs |
+| --- | --- |
+| `./studio-qualify run` | Nine deterministic regression scenarios plus available Studio diagnostics |
+| `./studio-qualify test` | Synthetic scenarios only, no Docker, Studio data or model |
+| `./studio-qualify diagnose --sudo-docker` | Capture current recyclable-plastic revision and approved research, identify failed batch |
+| `./studio-qualify diagnose --episode 49af52e21e694f8abedf53a3ce3c9348 --sudo-docker` | Check the AI chip episode without changing its schedule |
+| `./studio-qualify replay-failures --fixture outside-p146` | Run just the missing quotation target regression |
+| `./studio-qualify report` | Print the last completed local report |
+| `./studio-qualify --help` | List all scenarios and options |
+
+The fixtures cover 8,192 generated tokens, the 16,384-token context limit,
+p146 outside its group, repeated p279/p287 text assigned to p278, invalid
+evidence, unsupported claims, repetition, spoken artifacts and a clean control.
+They exercise the verifier with synthetic model outputs. A negative scenario
+passes when Studio correctly detects or recovers from the problem.
+
+## Replay a failed batch with the local model
+
+When ready for CPU load, run the following from the checkout.
+
+```bash
+sudo -v && ./studio-qualify run --live --sudo-docker
+```
+
+This first runs the regression cases and captures a fresh private snapshot.
+An eligible failure with a uniquely mapped passage selects just its batch.
+For old length-limit failures without a passage ID, use the batch number
+observed in Script Desk. If the passage also appears in the opening/ending
+review, inspect the batch map in report.json. No batch is guessed.
+To reproduce a batch with the same inputs after changing the code, set
+RUN to the private run directory printed by the capture. Replace 2 with
+the actual one-based batch number.
+
+```bash
+sudo -v && ./studio-qualify replay-failures --live --sudo-docker --case "$RUN/case.json" --batch 2
+```
+
+The selected batch uses the checkout's current policy, prompt builder, evidence,
+validation and bounded recovery. It may make multiple local calls. Review
+failures and counts are saved even when a call fails. This reconstructs a
+batch from a revision, not a historical model response. Sampling and CPU
+performance may differ from production. There is no full-episode verdict.
+The report includes script, research, policy and selected request digests.
+When comparing two runs, check the digests and Git commit first.
+
+Live replay requires a local Linux Docker socket, a single running Studio
+candidate, the existing patch-notes-america-ollama-1 image and named volume
+at /root/.ollama, installed gemma3:12b, and Docker support for volume-subpath.
+Allow room for a 16 GiB CPU container and the existing workloads. Replay can
+be slow. It never borrows the production GPU or calls the production model
+endpoint. It starts a temporary CPU-only Ollama with no external network,
+two CPUs, private temporary files and only the models subdirectory mounted
+read-only. The request client shares only this isolated network namespace.
+No model downloads or image pulls occur. Cleanup targets only the server ID
+created by this invocation. Calls are capped at 16 per replay. If a host or
+terminal crashes, inspect Docker for leftover isolated containers.
+
+Keep Studio idle for live tests. The snapshot records active verification,
+pending feedback, writing due within 15 minutes and automatic render policy.
+It does not lock the scheduler. The harness rejects live replay for a busy
+snapshot, approved script, automatic rendering, or an ineligible status.
+Use a fresh snapshot for current status. Saved cases retain historical flags.
+The harness does not grant research, exact-script or release approval.
+
+## Reports and privacy
+
+The terminal and report.txt summarize each run. report.json includes the
+batch map, diagnostics and model call counts, durations and available token
+metrics. A source capture also saves case.json with the current script and
+approved research. These private files stay outside Git under
+`~/.local/state/patch-notes-qualification/run-*` with operator-only access.
+Keep case.json private. It may contain unpublished text and source excerpts.
+Use only your own cases. The runner does not archive audio, credentials,
+full databases, raw error strings or model response bodies in reports.
+Directories are retained until the operator removes them.
+
+Exit 0 means requested checks completed. Studio findings may still block an
+episode. Exit 1 signals fixture regression, 2 an incomplete check or invalid
+input, 3 a completed model replay with blocking findings. Inspect the last
+report before changing anything. No successful result clears a Studio gate.

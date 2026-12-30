@@ -2,6 +2,8 @@
 
 Initial podcast-production application for turning a narration script into a finished MP3 using a locally hosted Chatterbox server.
 
+[Studio V2 qualification harness](docs/studio-qualification.md) · Run `./studio-qualify test` from Git for isolated editorial regression checks.
+
 ## MVP features
 
 - Browser-based episode editor on port `8081`

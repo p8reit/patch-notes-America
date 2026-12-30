@@ -522,7 +522,7 @@ def preview_input(data: dict) -> str:
     return json.dumps(data, ensure_ascii=False, separators=(",", ":"))
 
 
-def review_script(research, script, writer, *, preview=False, batched=False):
+def _review_instructions(preview):
     instruction = (
         ("Audit this preview against unapproved research and source excerpts. " if preview else
          "Audit this podcast script against the approved research and source excerpts. ") +
@@ -534,6 +534,11 @@ def review_script(research, script, writer, *, preview=False, batched=False):
     )
     ending = ("Return an empty findings array only if no problems are found. "
               "This is a consistency review, not independent fact checking.\n")
+    return instruction, ending
+
+
+def review_script(research, script, writer, *, preview=False, batched=False):
+    instruction, ending = _review_instructions(preview)
     structured = getattr(writer, "structured", None)
     if not callable(structured):
         prompt = (instruction +
@@ -545,6 +550,20 @@ def review_script(research, script, writer, *, preview=False, batched=False):
             json.dumps({"research":research,"script":script,"policy":load_policy()},ensure_ascii=False))
         return parse_findings(request_structured(writer, prompt, FINDINGS_RESPONSE_SCHEMA), script)
 
+    plan = review_plan(research, script, preview=preview, batched=batched)
+    findings = []
+    for index, request in enumerate(plan, 1):
+        progress(stage="review", batch=index, batches=len(plan), retry=False, group=0,
+                 splitDepth=0, quoteGroup=0, edges=len(plan) > 1 and index == len(plan))
+        for finding in review_planned_batch(writer, request):
+            if not batched or finding not in findings:
+                findings.append(finding)
+    return findings + quality_findings(script, plan[0]["policy"]) + evidence_number_findings(research, script)
+
+
+def review_plan(research, script, *, preview=False, batched=True):
+    """Build the same ordered batch requests for Studio and isolated qualification."""
+    instruction, ending = _review_instructions(preview)
     passages = script_passages(script)
     if not passages:
         raise ValueError("No script passages to review")
@@ -650,7 +669,7 @@ def review_script(research, script, writer, *, preview=False, batched=False):
         edges = set(spoken[:4] + spoken[-3:])
         batches.append({k: v for k, v in passages.items()
                         if k in edges or v["field"] != "transcript"})
-    findings = []
+    plan = []
     for index, batch in enumerate(batches, 1):
         context = ""
         if len(batches) > 1 and index == len(batches):
@@ -660,14 +679,15 @@ def review_script(research, script, writer, *, preview=False, batched=False):
         elif len(batches) > 1:
             context = (f"Review part {index} of {len(batches)-1}. Only flag defects in these passages. "
                        "Do not infer missing context, CTA or conclusion from absent sections. ")
-        progress(stage="review", batch=index, batches=len(batches), retry=False, group=0, splitDepth=0, quoteGroup=0,
-                 edges=len(batches) > 1 and index == len(batches))
-        for finding in _review_with_length_recovery(writer, context + prefix, review_research, metadata,
-                                     batch, evidence, policy, script, preview, paragraphs, contexts,
-                                     batched=batched):
-            if not batched or finding not in findings:
-                findings.append(finding)
-    return findings + quality_findings(script, policy) + evidence_number_findings(research, script)
+        plan.append(dict(prefix=context + prefix, research=review_research, metadata=metadata,
+                         passages=batch, evidence=evidence, policy=policy, script=script,
+                         preview=preview, paragraphs=paragraphs, contexts=contexts, batched=batched))
+    return plan
+
+
+def review_planned_batch(writer, request):
+    """Run one batch with normal validation and bounded recovery. No store access."""
+    return _review_with_length_recovery(writer, **request)
 
 
 def _review_with_length_recovery(writer, prefix, research, metadata, passages, evidence,

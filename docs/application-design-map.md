@@ -596,3 +596,13 @@ Reviews at `/pause-reviews` compares the master with derived audio cached
 under `DATA_DIR/pause-reviews`. Episode downloads prefer the current cleaned
 copy when available. Append `?original=true` to the episode download URL to
 retrieve the original master. See [installation checks](v2-integration.md).
+
+## Offline qualification
+
+[studio-qualify](studio-qualification.md) reads approved research and current
+drafts through read-only SQLite connections. It shares the verification
+batch planner, with no Studio workers or persistence callbacks. Synthetic
+regressions use no external services. Optional live replay connects only
+to a separate local CPU model in a disposable Docker network namespace.
+Private cases and diagnostic reports are outside the repository and Studio
+storage. Results cannot approve, render or release episodes.
