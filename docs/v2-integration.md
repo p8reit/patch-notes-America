@@ -320,3 +320,13 @@ schedules, stop 5579624 cleanly, then run
 rehearsal and stopped candidate. Keep the manifest. Never run two candidates
 on the shared data. Leave production on hold and retry only verification
 of the saved opening edit after successful startup.
+
+## Quotation recovery from 5d8e584
+
+With workers idle, use `bash scripts/build_review_update.sh --quotes` to build
+a32e439 and `python3 -m scripts.stage_33342f7 --quotes` to inspect the source.
+After rechecking schedules and workers and cleanly stopping 5d8e584, run
+`python3 -m scripts.stage_33342f7 --quotes --stage`. Retain the backup
+manifest and require a successful rehearsal. Keep all older candidates
+stopped. After startup, retry verification on the saved revision only.
+Keep production on hold.
