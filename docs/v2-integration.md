@@ -283,3 +283,18 @@ The rehearsal checks that reconciliation on the disposable copy leaves
 scheduled jobs unchanged. A scheduled job can run normally when due after
 startup. Recheck readiness just before shutdown. Do not interrupt feedback
 or verification to install an update.
+
+## Long draft qualification from fef2438
+
+From the integration checkout on TowerDoom, confirm the running source is
+candidate fef2438 and older candidates remain stopped. Build the pinned Git
+source with `bash scripts/build_review_update.sh --long-draft`. The isolated
+image checks use no production volumes. Inspect without stopping Studio with
+`python3 -m scripts.stage_33342f7 --long-draft`. Keep production on hold.
+
+Only after confirming idle workers, preserved schedules and a clean source
+stop, use `python3 -m scripts.stage_33342f7 --long-draft --stage` for the cold
+backup, rehearsal and stopped candidate e233ce5. Save the backup manifest.
+Never run two candidates on this storage. Existing in-range revisions do
+not trigger the underlength expansion guard. Preserve the original revision
+and review any new script separately before approving it.

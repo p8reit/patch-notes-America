@@ -10,11 +10,17 @@ TARGET = "patch-notes-studio-v2-candidate-33342f7"
 IMAGE = "patch-notes-studio-v2:qualification-33342f7"
 
 
-def stage(cold=False, *, review_update=False, progress=False, evidence=False):
+def stage(cold=False, *, review_update=False, progress=False, evidence=False, long_draft=False):
     source_name, target, image_ref = SOURCE, TARGET, IMAGE
-    if progress or evidence:
+    if progress or evidence or long_draft:
         source_name = "patch-notes-studio-v2-candidate-2337bd6"
         revision = "fef2438" if evidence else "3ea422a"
+        if long_draft:
+            older, = json.loads(prep.docker("inspect", source_name))
+            if older["State"]["Status"] != "exited":
+                raise ValueError("Candidate 2337bd6 must remain stopped")
+            source_name = "patch-notes-studio-v2-candidate-fef2438"
+            revision = "e233ce5"
         target = f"patch-notes-studio-v2-candidate-{revision}"
         image_ref = f"patch-notes-studio-v2:qualification-{revision}"
         prior, = json.loads(prep.docker("inspect", TARGET))
@@ -24,7 +30,7 @@ def stage(cold=False, *, review_update=False, progress=False, evidence=False):
         source_name = TARGET
         target = "patch-notes-studio-v2-candidate-2337bd6"
         image_ref = "patch-notes-studio-v2:qualification-2337bd6"
-    if review_update or progress or evidence:
+    if review_update or progress or evidence or long_draft:
         previous, = json.loads(prep.docker("inspect", SOURCE))
         if previous["State"]["Status"] != "exited":
             raise ValueError("Previous candidate must remain stopped")
@@ -54,8 +60,10 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--stage", action="store_true", help="Require stopped source and create a verified backup and stopped candidate")
     updates = parser.add_mutually_exclusive_group()
+    updates.add_argument("--long-draft", action="store_true", help="Stage e233ce5 from fef2438")
     updates.add_argument("--evidence", action="store_true", help="Stage fef2438 from 2337bd6")
     updates.add_argument("--progress", action="store_true", help="Stage 3ea422a from 2337bd6")
     updates.add_argument("--review-update", action="store_true", help="Stage 2337bd6 from 33342f7")
     args = parser.parse_args()
-    stage(args.stage, review_update=args.review_update, progress=args.progress, evidence=args.evidence)
+    stage(args.stage, review_update=args.review_update, progress=args.progress, evidence=args.evidence,
+          long_draft=args.long_draft)
