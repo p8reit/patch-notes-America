@@ -189,3 +189,18 @@ def test_review_update_targets_running_generation(monkeypatch, tmp_path):
     step.stage(True, opening=True)
     assert calls == [active, (tmp_path, active, "opening",
                               "patch-notes-studio-v2-candidate-5579624")]
+
+    responses["inspect", active] = '[{"State":{"Status":"running"}}]'
+    with pytest.raises(ValueError, match="e233ce5"):
+        step.stage(True, review_split=True)
+    responses["inspect", active] = '[{"State":{"Status":"exited"}}]'
+    opening = "patch-notes-studio-v2-candidate-5579624"
+    responses["inspect", step.backup.APP, opening] = responses["inspect", step.backup.APP, current]
+    responses["image", "inspect", "patch-notes-studio-v2:qualification-5d8e584"] = (
+        '[{"Id":"split","Config":{}}]')
+    calls.clear()
+    step.stage(review_split=True)
+    assert calls == []
+    step.stage(True, review_split=True)
+    assert calls == [opening, (tmp_path, opening, "split",
+                              "patch-notes-studio-v2-candidate-5d8e584")]

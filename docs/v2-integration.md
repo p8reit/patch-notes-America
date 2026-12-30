@@ -309,3 +309,14 @@ Only after a clean stop of e233ce5, use
 `python3 -m scripts.stage_33342f7 --opening --stage` for a fresh backup,
 offline rehearsal and stopped candidate. Retain the new manifest. Never
 start two candidates on shared storage. Production remains on hold.
+
+## Verification recovery from 5579624
+
+After confirming idle workers, build 5d8e584 from the local 5579624 image
+with `bash scripts/build_review_update.sh --review-split`. Inspect with
+`python3 -m scripts.stage_33342f7 --review-split`. Recheck idle workers and
+schedules, stop 5579624 cleanly, then run
+`python3 -m scripts.stage_33342f7 --review-split --stage` for a fresh backup,
+rehearsal and stopped candidate. Keep the manifest. Never run two candidates
+on the shared data. Leave production on hold and retry only verification
+of the saved opening edit after successful startup.

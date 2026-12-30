@@ -18,8 +18,11 @@ elif [[ ${1:-} == --long-draft ]]; then
 elif [[ ${1:-} == --opening ]]; then
     base=e233ce5
     revision=5579624
+elif [[ ${1:-} == --review-split ]]; then
+    base=5579624
+    revision=5d8e584
 elif (( $# )); then
-    echo 'Expected --progress, --evidence, --long-draft, --opening or no arguments' >&2
+    echo 'Expected --progress, --evidence, --long-draft, --opening, --review-split or no arguments' >&2
     exit 2
 fi
 git archive "$revision" app | tar -x -C "$tmp"
@@ -34,7 +37,7 @@ from app.editorial_long_draft import MAX_ATTEMPTS
 assert MAX_ATTEMPTS == 3 and any(r.path == "/stories" for r in create_app().routes)
 print("Review update image check passed")
 '
-if [[ $base == 2337bd6 || $base == fef2438 || $base == e233ce5 ]]; then
+if [[ $base == 2337bd6 || $base == fef2438 || $base == e233ce5 || $base == 5579624 ]]; then
     sudo docker run --rm --network none "$image" python -c '
 from app.editorial_verification_worker import VerificationWorker
 from pathlib import Path
@@ -43,7 +46,7 @@ assert "verificationProgress" in Path("/app/app/static/script.js").read_text()
 print("Verification progress image check passed")
 '
 fi
-if [[ $revision == fef2438 || $revision == e233ce5 || $revision == 5579624 ]]; then
+if [[ $revision == fef2438 || $revision == e233ce5 || $revision == 5579624 || $revision == 5d8e584 ]]; then
     sudo docker run --rm --network none "$image" python -c '
 from app.editorial_verification import review_schema
 from pathlib import Path
@@ -55,7 +58,7 @@ assert "escapeText(c.reason)" in Path("/app/app/static/script.js").read_text()
 print("Evidence and failure message checks passed")
 '
 fi
-if [[ $revision == e233ce5 || $revision == 5579624 ]]; then
+if [[ $revision == e233ce5 || $revision == 5579624 || $revision == 5d8e584 ]]; then
     sudo docker run --rm --network none "$image" python -c '
 from app.editorial_feedback import revise_long_script
 from app.editorial_long_draft import _rejection
@@ -65,12 +68,21 @@ assert _rejection("New. " + "word " * 30, "", "", [])
 print("Long draft and feedback checks passed")
 '
 fi
-if [[ $revision == 5579624 ]]; then
+if [[ $revision == 5579624 || $revision == 5d8e584 ]]; then
     sudo docker run --rm --network none "$image" python -c '
 from app.editorial_feedback import revise_opening, opening_only
 from pathlib import Path
 assert callable(revise_opening) and opening_only("Revise only the cold opening.")
 assert "feedbackFailure" in Path("/app/app/static/script.js").read_text()
 print("Opening and feedback status checks passed")
+'
+fi
+if [[ $revision == 5d8e584 ]]; then
+    sudo docker run --rm --network none "$image" python -c '
+from app.editorial_verification import _review_with_length_recovery
+from pathlib import Path
+assert callable(_review_with_length_recovery)
+assert "splitDepth" in Path("/app/app/static/script.js").read_text()
+print("Verification split checks passed")
 '
 fi
