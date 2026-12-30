@@ -66,3 +66,10 @@ group retry and the quote matches two or three other targets, Studio reviews
 the cited passage and each matching occurrence separately. It checks the
 remaining targets together. The other lines remain available as context.
 No finding is automatically reassigned. An invalid follow-up blocks approval.
+
+When a quoted sentence exists in the script but has no match in the current
+review targets, Studio can recheck up to eight passages per request. Each
+target has a required findings array. Studio supplies the passage ID and
+checks quotations and evidence again. Missing or repeated result keys and
+misattributed quotations invalidate the response. Context lines cannot receive
+findings in that request. Retry verification on the saved revision only.

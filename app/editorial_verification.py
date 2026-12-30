@@ -27,6 +27,7 @@ SENTENCE_BREAK = re.compile(
     r"(?<!\b[A-Za-z]\.)(?<!\bMr\.)(?<!\bMs\.)(?<!\bDr\.)(?<!\bMrs\.)(?<=[.!?])\s+|\n+"
 )
 
+FINDING_FORMAT = "Return JSON findings with passage_id (an existing key from passages, such as p1), "
 PASSAGE_FINDINGS_SCHEMA = {
     "type": "object", "required": ["findings"],
     "properties": {"findings": {"type": "array", "items": {
@@ -588,7 +589,7 @@ def review_script(research, script, writer, *, preview=False, batched=False):
     ) if preview else ""
     rules = (
         "Review every numbered passage in order, including cold open and description. "
-        "Return JSON findings with passage_id (an existing key from passages, such as p1), "
+        f"{FINDING_FORMAT}"
         "a non-empty specific reason, kind, severity and evidence_ref. "
         "A contradiction must identify an actual incompatible statement in the supplied evidence; "
         "Select the exact evidence_ref from the numbered evidence map. A missing source is "
@@ -695,8 +696,65 @@ def _review_with_length_recovery(writer, prefix, research, metadata, passages, e
     return review(0, len(keys), 0)
 
 
+def _unique_review_fields(pairs):
+    fields = dict(pairs)
+    if len(fields) != len(pairs):
+        raise ValueError("Duplicate review field")
+    return fields
+
+
+def _review_fixed_slots(structured, prefix, data, script, targets, evidence):
+    """Every target has one required findings array. Only Studio supplies IDs."""
+    prefix = prefix.replace(
+        FINDING_FORMAT, "Each array entry must contain only ")
+    items = review_schema(targets, evidence)["properties"]["findings"]
+    item = items["items"]
+    for branch in item.get("anyOf", [item]):
+        branch["required"].remove("passage_id")
+        del branch["properties"]["passage_id"]
+    packet = json.loads(data)
+    context = {**packet.get("surrounding_passages", {}), **packet["passages"]}
+    keys = list(targets)
+    findings = []
+    for start in range(0, len(keys), 8):
+        ids = keys[start:start+8]
+        progress(quoteGroup=start//8+1, quoteGroups=(len(keys)+7)//8)
+        group = {key: targets[key] for key in ids}
+        packet["passages"] = group
+        packet["surrounding_passages"] = {k: v for k, v in context.items() if k not in group}
+        packet["lexical_matches"] = evidence_matches(group, evidence)
+        schema = {"type": "object", "required": ids, "additionalProperties": False,
+                  "properties": {key: items for key in ids}}
+        prompt = (prefix + "Review each target in passages independently. Use surrounding_passages "
+                  "only for context. Return one JSON object with one required array per target key. "
+                  "Use [] for a checked passage with no defects. Describe each defect in your own "
+                  "words without quoting narration. Never copy a finding between slots.\nINPUT JSON:\n"
+                  + json.dumps(packet, ensure_ascii=False))
+        raw = structured(prompt, schema)
+        try:
+            if not isinstance(raw, str) or len(raw) > MAX_RESPONSE:
+                raise ValueError("Invalid passage review size")
+            slots = json.loads(raw, object_pairs_hook=_unique_review_fields)
+            if not isinstance(slots, dict) or slots.keys() != group.keys():
+                raise ValueError("Expected a result for each review target")
+            rows = []
+            for key in ids:
+                if not isinstance(slots[key], list):
+                    raise ValueError("Expected a passage findings array")
+                for row in slots[key]:
+                    if not isinstance(row, dict) or set(row) != {"reason", "severity", "kind", "evidence_ref"}:
+                        raise ValueError("Invalid fixed passage finding")
+                    rows.append(dict(row, passage_id=key))
+            findings.extend(parse_findings(json.dumps({"findings": rows}), script, group, evidence))
+        except ValueError as exc:
+            raise InvalidVerificationResponse(str(exc)) from exc
+    return findings
+
+
 def _review_duplicate_quote(structured, prefix, data, script, targets, evidence, error):
     """Re-audit the failed group without transferring a finding between occurrences."""
+    if not error.matches:
+        return _review_fixed_slots(structured, prefix, data, script, targets, evidence)
     if not 2 <= len(error.matches) <= 3:
         raise InvalidVerificationResponse(str(error)) from error
     isolated = {error.cited_id, *error.matches}
@@ -719,6 +777,10 @@ def _review_duplicate_quote(structured, prefix, data, script, targets, evidence,
         raw = structured(prompt, review_schema(group, evidence))
         try:
             findings.extend(parse_findings(raw, script, group, evidence))
+        except MisquotedPassage as invalid:
+            if invalid.matches:
+                raise InvalidVerificationResponse(str(invalid)) from invalid
+            findings.extend(_review_fixed_slots(structured, prefix, data, script, group, evidence))
         except ValueError as invalid:
             raise InvalidVerificationResponse(str(invalid)) from invalid
     return findings
@@ -757,6 +819,8 @@ def _review_batch(writer, prefix, review_research, metadata, passages, evidence,
         try:
             findings = parse_findings(raw, script, passages, evidence)
         except ValueError as invalid:
+            if batched and not preview and isinstance(invalid, MisquotedPassage) and not invalid.matches:
+                return _review_fixed_slots(structured, prefix, data, script, passages, evidence)
             if not (batched and not preview and isinstance(invalid, MisquotedPassage)
                     and len(passages) > 1):
                 raise InvalidVerificationResponse(str(invalid)) from invalid

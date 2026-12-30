@@ -372,6 +372,10 @@ def test_revision_four_duplicate_occurrences_rechecked_independently(bad):
     class Reviewer:
         def structured(self, prompt, schema):
             data = json.loads(prompt.split("INPUT JSON:\n")[1])
+            if schema["required"] == ["p278"]:
+                assert bad == "quote"
+                return json.dumps({"p278": [dict(kind="unsupported", severity="blocking",
+                                   evidence_ref="", reason=f'The script says "{quote}"')]})
             ids = schema["properties"]["findings"]["items"]["properties"]["passage_id"]["enum"]
             calls.append(ids)
             assert {**data["passages"], **data.get("surrounding_passages", {})} == passages
@@ -401,4 +405,59 @@ def test_revision_four_duplicate_occurrences_rechecked_independently(bad):
         assert sorted(k for group in calls[3:] for k in group) == sorted(passages)
         assert [f["reason"] for f in result] == [
             "Check p278", "Check p279", "Check p287", "Check p280", "Check p289"]
+        assert all(f["severity"] == "blocking" for f in result)
+
+
+@pytest.mark.parametrize("bad", [None, "missing", "extra", "id", "quote", "evidence", "duplicate"])
+def test_misquote_outside_group_requires_fixed_slots(bad):
+    quote = "An adjacent passage explains what the researchers did in a separate experiment."
+    passages = {f"p{i}": dict(field="transcript", text=f"Research observation {i}.")
+                for i in range(146, 164)}
+    passages["p155"]["text"] = quote
+    script = {"transcript": " ".join(p["text"] for p in passages.values())}
+    calls = []
+
+    class Reviewer:
+        def structured(self, prompt, schema):
+            data = json.loads(prompt.split("INPUT JSON:\n")[1])
+            item = dict(kind="unsupported", severity="blocking", evidence_ref="", reason="Unsupported")
+            if "findings" in schema["properties"]:
+                ids = schema["properties"]["findings"]["items"]["anyOf"][0]["properties"]["passage_id"]["enum"]
+                if ids[0] == "p146":
+                    item["reason"] = f'The script says "{quote}"'
+                return json.dumps({"findings": [dict(item, passage_id=ids[0])]})
+            ids = schema["required"]
+            calls.extend(ids)
+            assert list(data["passages"]) == ids
+            assert {**data["passages"], **data["surrounding_passages"]} == passages
+            assert "passage_id" not in json.dumps(schema)
+            assert "passage_id" not in prompt
+            slots = {key: [] for key in ids}
+            slots[ids[0]] = [item]
+            if bad == "missing":
+                del slots[ids[-1]]
+            if bad == "extra":
+                slots["p155"] = []
+            if bad == "id":
+                item["passage_id"] = "p155"
+            if bad == "quote":
+                item["reason"] = f'The script says "{quote}"'
+            if bad == "evidence":
+                item.update(kind="contradiction", evidence_ref="")
+            if bad == "duplicate":
+                return '{"p146":[],' + json.dumps(slots)[1:]
+            return json.dumps(slots)
+
+    def run():
+        return verification._review_batch(Reviewer(), verification.FINDING_FORMAT, {}, {}, passages,
+                                          {"e1": {"text": "A fact.", "source": "C1"}},
+                                          {}, script, False, [], {}, batched=True)
+
+    if bad:
+        with pytest.raises(verification.InvalidVerificationResponse):
+            run()
+    else:
+        result = run()
+        assert calls == list(passages)[:9]
+        assert [f["quote"] for f in result] == [passages[k]["text"] for k in ("p146", "p154", "p155")]
         assert all(f["severity"] == "blocking" for f in result)
