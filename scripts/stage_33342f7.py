@@ -11,7 +11,8 @@ IMAGE = "patch-notes-studio-v2:qualification-33342f7"
 
 
 def stage(cold=False, *, review_update=False, progress=False, evidence=False, long_draft=False, opening=False,
-          review_split=False, quotes=False):
+          review_split=False, quotes=False, passages=False):
+    quotes = quotes or passages
     review_split = review_split or quotes
     opening = opening or review_split
     long_draft = long_draft or opening
@@ -43,6 +44,12 @@ def stage(cold=False, *, review_update=False, progress=False, evidence=False, lo
                 raise ValueError("Candidate 5579624 must remain stopped")
             source_name = "patch-notes-studio-v2-candidate-5d8e584"
             revision = "a32e439"
+        if passages:
+            previous, = json.loads(prep.docker("inspect", source_name))
+            if previous["State"]["Status"] != "exited":
+                raise ValueError("Candidate 5d8e584 must remain stopped")
+            source_name = "patch-notes-studio-v2-candidate-a32e439"
+            revision = "016a676"
         target = f"patch-notes-studio-v2-candidate-{revision}"
         image_ref = f"patch-notes-studio-v2:qualification-{revision}"
         prior, = json.loads(prep.docker("inspect", TARGET))
@@ -82,6 +89,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--stage", action="store_true", help="Require stopped source and create a verified backup and stopped candidate")
     updates = parser.add_mutually_exclusive_group()
+    updates.add_argument("--passages", action="store_true", help="Stage 016a676 from a32e439")
     updates.add_argument("--quotes", action="store_true", help="Stage a32e439 from 5d8e584")
     updates.add_argument("--review-split", action="store_true", help="Stage 5d8e584 from 5579624")
     updates.add_argument("--opening", action="store_true", help="Stage 5579624 from e233ce5")
@@ -91,4 +99,5 @@ if __name__ == "__main__":
     updates.add_argument("--review-update", action="store_true", help="Stage 2337bd6 from 33342f7")
     args = parser.parse_args()
     stage(args.stage, review_update=args.review_update, progress=args.progress, evidence=args.evidence,
-          long_draft=args.long_draft, opening=args.opening, review_split=args.review_split, quotes=args.quotes)
+          long_draft=args.long_draft, opening=args.opening, review_split=args.review_split, quotes=args.quotes,
+          passages=args.passages)

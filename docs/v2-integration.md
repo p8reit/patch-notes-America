@@ -330,3 +330,13 @@ After rechecking schedules and workers and cleanly stopping 5d8e584, run
 manifest and require a successful rehearsal. Keep all older candidates
 stopped. After startup, retry verification on the saved revision only.
 Keep production on hold.
+
+## Passage assignment from a32e439
+
+Use `bash scripts/build_review_update.sh --passages` to build 016a676 from
+a32e439 and `python3 -m scripts.stage_33342f7 --passages` to inspect it.
+Confirm idle workers and schedules before a clean stop of a32e439. Then run
+`python3 -m scripts.stage_33342f7 --passages --stage` for a fresh backup,
+offline rehearsal and stopped candidate. Keep the manifest and leave older
+candidates stopped. After startup, retry verification of the saved revision.
+Keep production on hold.
