@@ -611,3 +611,9 @@ The optional Phase 2 benchmark uses fictional verification cases and a
 disposable Ollama server with read-only model access. Explicit GPU runs
 share device 0 and monitor the Studio queue. Private benchmark reports
 also serve as resume checkpoints. Recommendations require human review.
+
+Phase 2C runs synthetic document/claim pairs through one disposable
+[checker container](studio-qualification.md#phase-2c-specialized-grounding-checks)
+at a time. Only the explicit image build downloads weights. Offline workers
+receive no Studio mount, inherit no release authority, and return binary
+support decisions and timing to the private qualification report.

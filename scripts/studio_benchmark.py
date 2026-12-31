@@ -9,10 +9,12 @@ import os
 import re
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 from threading import Event, Thread
 from time import monotonic
 
+from scripts import qualification_checkers as checkers
 from scripts import qualification_benchmark as bench
 from scripts import qualification_docker as docker
 from scripts.studio_qualify import DEFAULT, STATE, git
@@ -149,6 +151,8 @@ def line(row):
 
 
 def summary(report):
+    if report["profile"] in checkers.PROFILES:
+        return checkers.summary(report)
     title = "SIMULATION ONLY" if report["mode"] == "simulation" else report["mode"].upper()
     output = [f"Verification benchmark | {title} | {report['profile']} | PRODUCTION HOLD",
               f"Completed trials {len(report['trials'])} | Finished {report['finished']}"]
@@ -235,7 +239,11 @@ def live(folder, report):
 def process_failure(exc):
     """Classify known commands without copying arguments, stderr or model data."""
     args = exc.cmd if isinstance(exc.cmd, (list, tuple)) else []
-    if "nvidia-smi" in args:
+    if "exec" in args and any("checker" in arg for arg in args):
+        step = "offline checker inference"
+    elif any(arg.startswith("studio-checker-") for arg in args):
+        step = "checker image startup"
+    elif "nvidia-smi" in args:
         step = "GPU telemetry"
     elif "ps" in args:
         step = "Studio container discovery"
@@ -275,7 +283,7 @@ def process_failure(exc):
 
 def main(argv):
     parser = argparse.ArgumentParser(prog="studio-qualify benchmark", description=__doc__)
-    parser.add_argument("--profile", choices=("screen", "tune", "grid", "calibrate"), default="tune")
+    parser.add_argument("--profile", choices=("screen", "tune", "grid", "calibrate", *checkers.PROFILES), default="tune")
     parser.add_argument("--live", action="store_true", help="Measure the local models instead of simulating")
     parser.add_argument("--device", choices=("cpu", "gpu"))
     parser.add_argument("--sudo-docker", action="store_true")
@@ -283,6 +291,9 @@ def main(argv):
     args = parser.parse_args(argv)
     if args.live != bool(args.device):
         parser.error("Use both --live and --device cpu|gpu for measurements")
+    specialized = args.profile in checkers.PROFILES
+    if specialized and args.device == "cpu":
+        parser.error("Specialized live checks require --device gpu")
     docker.USE_SUDO = args.sudo_docker
     STATE.mkdir(parents=True, exist_ok=True, mode=0o700)
     if STATE.is_symlink() or STATE.stat().st_uid != os.getuid() or STATE.stat().st_mode & 0o077:
@@ -292,7 +303,7 @@ def main(argv):
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BlockingIOError:
         parser.error("A benchmark is already running")
-    identity = dict(commit=git("rev-parse", "HEAD"), workload=bench.workload_digest(args.profile),
+    identity = dict(commit=git("rev-parse", "HEAD"), workload=checkers.digest() if specialized else bench.workload_digest(args.profile),
                     profile=args.profile, mode=args.device or "simulation")
     if args.resume:
         folder = args.resume.resolve()
@@ -316,13 +327,15 @@ def main(argv):
     print("Benchmark directory:", folder, flush=True)
     persist(folder, report)
     try:
-        if args.live:
+        if specialized:
+            checkers.run(folder, report, sys.modules[__name__])
+        elif args.live:
             live(folder, report)
         else:
             print("SIMULATION ONLY. Synthetic answers, no performance measurements.")
             run_trials(folder, report, simulate, lambda: None)
         report["finished"] = True
-        report["recommendation"] = bench.recommend(report)
+        report["recommendation"] = None if specialized else bench.recommend(report)
     except PermissionError as exc:
         report["pause"] = ("Paused during Studio container discovery. Check Docker socket access and --sudo-docker."
                            if exc.args == ("Docker socket",) else "Paused. Check local file and command permissions.")

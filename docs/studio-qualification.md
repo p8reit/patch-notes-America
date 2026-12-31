@@ -199,3 +199,72 @@ Check each seed for fewer false alarms without more misses, evidence errors
 or invalid batches. An incomplete comparison has no paired total. Calibration
 never recommends a configuration or changes Studio's review behavior.
 Keep the original verification and human review gates for real episodes.
+
+## Phase 2C specialized grounding checks
+
+Install from Git in WSL. Check the saved plastic episode before starting.
+The offline simulation needs neither weights nor a GPU.
+
+```bash
+cd ~/repos/patch-notes-v2-clean &&
+test "$(git branch --show-current)" = integration/studio-v2 &&
+git pull --ff-only origin integration/studio-v2 &&
+sudo -v && ./studio-qualify diagnose --sudo-docker &&
+./studio-qualify benchmark --profile checkers
+```
+
+Review the [MiniCheck Flan-T5 Large](https://huggingface.co/lytang/MiniCheck-Flan-T5-Large)
+and [Granite Guardian 3.3 8B](https://huggingface.co/ibm-granite/granite-guardian-3.3-8b)
+model cards and license terms for the intended use. Repository licenses
+alone do not establish weight permissions. This is a local qualification
+experiment. It excludes Bespoke MiniCheck 7B.
+
+Build only the desired images with Docker BuildKit. Builds download public
+dependencies and weights, potentially tens of GB including Docker cache.
+Granite downloads full weights before quantization at load time. Check free
+space first. Only the Dockerfile goes to the builder. The images record
+the resolved Hugging Face revision and declared license in /identity.json.
+The worker disables remote model code and uses the local snapshot offline.
+
+```bash
+sudo docker build --build-arg CHECKER=mini -t studio-checker-mini:phase2c - < scripts/checkers.Dockerfile &&
+sudo docker build --build-arg CHECKER=guardian -t studio-checker-guardian:phase2c - < scripts/checkers.Dockerfile
+```
+
+Leave Studio running. During an idle window on the RTX 3060 run:
+
+```bash
+sudo -v && ./studio-qualify benchmark --profile checkers --live --device gpu --sudo-docker
+```
+
+Use profile `mini` or `guardian` for one image. CPU live mode is unsupported.
+After a pause, refresh sudo and append `--resume PATH` with the printed
+directory to the same command. Completed checker results persist. An
+interrupted model restarts. Each result records its own device and model
+revision. Compare only runs on the same hardware and software stack.
+Use `./studio-qualify report` to display the latest report.
+
+Both checkers receive the same short document and claim pairs, one pair
+at a time. [MiniCheck's scoring code](https://github.com/Liyan06/MiniCheck/blob/main/minicheck/inference.py)
+uses decoder logits 3 and 209 with support probability above 0.5.
+[IBM's non-thinking template](https://github.com/ibm-granite/granite-guardian/blob/main/cookbooks/granite-guardian-3.3/detailed_guide_no_think.ipynb)
+asks about grounding risk. A yes score indicates a problem. Granite uses
+4-bit NF4 on GPU, which may affect accuracy. Malformed scores stop the run.
+
+The baseline reuses 24 fictional claims. The challenge adds 48 claims across
+12 new source documents. For every claim the model reads the matching source
+and an unrelated or confusable source separately. Labels, evidence identity
+and production content stay out of the worker. Each claim requires both
+decisions correct for exact credit. False alarms reject a supported claim
+against both sources. Misses accept a defect against either. Wrong-source
+acceptance overlaps these counts. Categories break down the challenge and
+should not be added to the overall total. This measures binary support given
+candidate evidence. It does not test retrieval, distinguish contradictions
+from missing support, or directly replicate the Phase 2B three-way task.
+
+For a rough 25-minute review estimate multiply seconds per 100 claims by
+the actual number of checkable claims divided by 100, then add load_seconds
+from report.json. This assumes two sources per claim and similar lengths.
+It excludes retrieval, claim extraction and editorial review. A word count
+alone cannot establish claim count or episode runtime. Keep production on
+hold pending human review of real evidence, script, audio and release.
