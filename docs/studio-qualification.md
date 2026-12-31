@@ -125,6 +125,12 @@ Without both live and device flags the default command simulates answers.
 Use CPU for compatibility checks only. Live runs require both existing Ollama
 tags, the running candidate, an idle queue on port 8083 and automatic rendering
 off. GPU runs also require Docker GPU access and nvidia-smi on the WSL path.
+The benchmark reads the ten worker databases and render policy from the
+default WSL directory in read-only mode before starting and before each trial.
+If the operator cannot open a database, a networkless Docker reader repeats
+the full check on a read-only mount. An inaccessible database, missing policy
+or invalid schema prevents admission. A file hidden from a container can
+still be readable by its WSL owner. Leave database permissions unchanged.
 The disposable server reads installed models from a read-only volume without
 external networking. GPU 0 is shared. Queue monitoring cannot reserve it.
 If paused, leave Studio alone and repeat the same benchmark command with

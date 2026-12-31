@@ -199,3 +199,46 @@ def test_docker_permission_hint(tmp_path, monkeypatch):
     assert runner.main(["--live", "--device", "gpu"]) == 2
     saved, = tmp_path.glob("*/report.json")
     assert "--sudo-docker" in json.loads(saved.read_text())["pause"]
+
+
+def test_private_worker_directory_checked_locally(tmp_path, monkeypatch):
+    import sqlite3
+    from contextlib import closing
+    from scripts.check_studio_idle import TABLES, worker_reader
+
+    monkeypatch.setattr(docker, "docker", lambda *a, **kw: pytest.fail("unexpected fallback"))
+    for name, table in TABLES.items():
+        with closing(sqlite3.connect(tmp_path / f"{name}.sqlite3")) as db:
+            db.execute(f"CREATE TABLE {table}(status, episode, revision, stage, due)")
+    render = tmp_path / "render.sqlite3"
+    with closing(sqlite3.connect(render)) as db:
+        db.executescript("CREATE TABLE render_policy(id, enabled); INSERT INTO render_policy VALUES(1,0)")
+    before = {p: p.read_bytes() for p in tmp_path.iterdir()}
+    assert docker.idle_check("image", tmp_path)
+    with worker_reader(tmp_path, "verification") as db, pytest.raises(sqlite3.OperationalError):
+        db.execute("DELETE FROM verification_job")
+    assert before == {p: p.read_bytes() for p in tmp_path.iterdir()}
+    for name, table in TABLES.items():
+        with closing(sqlite3.connect(tmp_path / f"{name}.sqlite3")) as db:
+            db.executescript(f"INSERT INTO {table}(status) VALUES('running')")
+            assert not docker.idle_check("image", tmp_path)
+            db.executescript(f"DELETE FROM {table}")
+    with closing(sqlite3.connect(render)) as db:
+        for sql in ("UPDATE render_policy SET enabled=1", "DELETE FROM render_policy"):
+            db.executescript(sql)
+            assert not docker.idle_check("image", tmp_path)
+        db.executescript("DROP TABLE render_policy")
+        with pytest.raises(sqlite3.OperationalError):
+            docker.idle_check("image", tmp_path)
+
+
+@pytest.mark.parametrize("result,idle", [("idle", True), ("busy", False), ("", False)])
+def test_inaccessible_host_uses_locked_down_probe(tmp_path, monkeypatch, result, idle):
+    def probe(*args, data):
+        assert "--network=none" in args and "--cap-drop=ALL" in args
+        assert f"type=bind,src={tmp_path},dst=/snapshot,readonly" in args
+        assert b"benchmark_idle(Path('/snapshot'))" in data
+        return result
+    monkeypatch.setattr(docker, "docker", probe)
+    assert docker.idle_check("image", tmp_path) is idle
+    assert not list(tmp_path.iterdir())

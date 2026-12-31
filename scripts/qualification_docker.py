@@ -3,9 +3,11 @@ from contextlib import contextmanager
 import json
 from pathlib import Path
 import re
+import sqlite3
 import subprocess
 from time import monotonic
 
+from scripts.check_studio_idle import benchmark_idle
 from app.editorial_local_writer import request_payload, parse_model_response
 
 USE_SUDO = False
@@ -176,17 +178,19 @@ def benchmark_client(server, image, payload=None):
 
 
 def idle_check(image, root):
-    # Read the bind mount in a disposable client, never inside Studio.
+    # Like diagnose, prefer the WSL operator's read-only view. Dropped Docker
+    # capabilities can hide files under an operator-private directory.
+    try:
+        return benchmark_idle(root)
+    except sqlite3.OperationalError as exc:
+        # Python 3.10 exposes only the message.
+        if (getattr(exc, "sqlite_errorcode", None) != getattr(sqlite3, "SQLITE_CANTOPEN", 14)
+                and str(exc) != "unable to open database file"):
+            raise
+    except PermissionError:
+        pass
     source = "__name__ = 'idle_probe'\n" + Path(__file__).with_name("check_studio_idle.py").read_text()
-    source += """
-from contextlib import redirect_stdout
-from io import StringIO
-with redirect_stdout(StringIO()):
-    work = inspect_workers(Path('/snapshot'))
-    with closing(sqlite3.connect('file:/snapshot/render.sqlite3?mode=ro', uri=True)) as db:
-        enabled = db.execute("SELECT enabled FROM render_policy WHERE id=1").fetchone()[0]
-print('busy' if work or enabled else 'idle')
-"""
+    source += "\nprint('idle' if benchmark_idle(Path('/snapshot')) else 'busy')\n"
     return docker("run", "--rm", "-i", *LOCKDOWN, "--network=none",
                   "--mount", f"type=bind,src={root},dst=/snapshot,readonly",
                   "--entrypoint=python", image, "-I", "-S", "-B", "-", data=source.encode()) == "idle"

@@ -3,7 +3,7 @@ import json
 import sqlite3
 from time import time
 from datetime import datetime, timezone
-from contextlib import closing
+from contextlib import closing, contextmanager
 from pathlib import Path
 from urllib.request import urlopen
 
@@ -18,17 +18,35 @@ BUSY = ("running", "queued", "submitted", "submitting", "uncertain",
         "discovering", "collecting", "researching", "writing")
 
 
-def inspect_workers(root):
+@contextmanager
+def worker_reader(root, name):
+    path = root / f"{name}.sqlite3"
+    if path.is_symlink():
+        raise ValueError("Unexpected worker database link")
+    with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as db:
+        db.execute("PRAGMA query_only=ON")
+        db.execute("PRAGMA trusted_schema=OFF")
+        yield db
+
+
+def benchmark_idle(root):
+    work = inspect_workers(root, quiet=True)
+    with worker_reader(root, "render") as db:
+        policy = db.execute("SELECT enabled FROM render_policy WHERE id=1").fetchone()
+    return not work and policy == (0,)
+
+
+def inspect_workers(root, *, quiet=False):
     busy = []
     placeholders = ",".join("?" for _ in BUSY)
     for name, table in TABLES.items():
-        uri = (root / f"{name}.sqlite3").as_uri() + "?mode=ro"
-        with closing(sqlite3.connect(uri, uri=True)) as db:
+        with worker_reader(root, name) as db:
             if name == "writing":
                 for status, due in db.execute(
                         "SELECT status, due FROM writing_job WHERE status IN ('queued','running')"):
                     if status == "queued" and due > time() + 900:
-                        print("Scheduled writing preserved", datetime.fromtimestamp(due, timezone.utc))
+                        if not quiet:
+                            print("Scheduled writing preserved", datetime.fromtimestamp(due, timezone.utc))
                     else:
                         busy.append((table, status, due))
                 continue
