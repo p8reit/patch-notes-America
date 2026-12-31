@@ -11,6 +11,8 @@ import subprocess
 import tempfile
 
 from app import editorial_verification as review
+from app.editorial_integrity import inventory, integrity_findings
+from scripts import qualification_context as context
 from app.editorial_workflow import fingerprint
 from scripts import qualification_checkers as checks, qualification_docker as docker
 from scripts import studio_benchmark as runner, studio_qualify as cli
@@ -26,10 +28,15 @@ def terms(text):
             and t not in STOP}
 
 
-def extract(case):
+def extract(case, contextual=False):
     passages = review.script_passages(case["script"])
     claims = review.claim_passages(passages)
     evidence = review.evidence_passages(case["research"])
+    if contextual:
+        rows = [dict(id=pid, field=c["field"], text=c["text"],
+                     context=passages[c.get("parent", pid)]["text"]) for pid, c in claims.items()]
+        context.retrieve(rows, evidence)
+        return rows
     leads = review.evidence_matches(claims, evidence)
     index = {eid: terms(e["text"]) for eid, e in evidence.items()}
     counts = Counter(t for tokens in index.values() for t in tokens)
@@ -89,7 +96,7 @@ def evaluate(folder, state, check):
             chunk = pending[start:start+64]
             check()
             print(f"{name} checking {len(chunk)} clauses, {len(pending)-start} remaining", flush=True)
-            pairs = [(ref["text"], row["text"]) for row in chunk for ref in row["refs"]]
+            pairs = [(ref["text"], row.get("query", row["text"])) for row in chunk for ref in row["refs"]]
             result = checks.measure(name, runner, inputs=pairs, revision=REVISIONS[name])
             answers = iter(result.pop("answers"))
             for row in chunk:
@@ -112,6 +119,7 @@ def summary(state):
 
 def main(argv):
     parser = argparse.ArgumentParser(prog="studio-qualify shadow", description=__doc__)
+    parser.add_argument("--contextual", action="store_true", help="Run the separate Phase 3B retrieval experiment")
     parser.add_argument("--live", action="store_true", help="Run isolated GPU checkers on private pairs")
     parser.add_argument("--sudo-docker", action="store_true")
     parser.add_argument("--resume", type=Path)
@@ -129,11 +137,18 @@ def main(argv):
         parser.error("A benchmark is running")
     try:
         case, diag = load(args)
-        identity = dict(commit=cli.git("rev-parse", "HEAD"), models=REVISIONS,
+        identity = dict(commit=cli.git("rev-parse", "HEAD"), models=REVISIONS, contextual=args.contextual,
                         **{k: case[k] for k in ("episode", "revision", "version", "digest", "research_digest")})
         print(f"Plastic revision 4 | verification {case['status']} | {diag['words']} words | "
               f"mechanical blockers {diag['mechanical_blockers']}", flush=True)
-        rows = extract(case)
+        rows = extract(case, args.contextual)
+        if args.contextual:
+            stats = inventory(review.script_passages(case["script"]))
+            issues = integrity_findings(case["script"], review.load_policy())
+            print("Integrity", stats, "| preflight blockers", len(issues))
+            print("Review routes", dict(Counter(r["route"] for r in rows)))
+            if issues:
+                print("Studio verification would stop. Explicit shadow runs are diagnostic only.")
         if not rows or not any(row["refs"] for row in rows):
             raise runner.Pause("No claim/evidence pairs. Review the approved research manually.")
         if not args.live:
@@ -163,9 +178,10 @@ def main(argv):
 
         evaluate(folder, state, unchanged)
         template = Path(__file__).with_name("shadow_review.html").read_text()
-        data = json.dumps(state["rows"]).replace("<", "\\u003c")
+        display = sorted(state["rows"], key=context.priority) if args.contextual else state["rows"]
+        data = json.dumps(display).replace("<", "\\u003c")
         with (folder / "review.html").open("x") as out:
-            out.write(template.replace("RUN_DIGEST", fingerprint(state["rows"])).replace("/*ROWS*/", data))
+            out.write(template.replace("RUN_DIGEST", fingerprint(display)).replace("/*ROWS*/", data))
         state["finished"] = True
         save(folder, state)
         print(summary(state))

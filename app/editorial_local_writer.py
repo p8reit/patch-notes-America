@@ -178,6 +178,7 @@ def draft_script(title, research, writer, model, minutes, research_digest, *, pr
         f"description and image_prompt strings. The separate cold_open is at most {open_limit} words and must "
         "not be repeated in the transcript. Start the transcript with new material. Include one brief, "
         "fresh humorous like/follow/subscribe CTA near the beginning, using Patch Notes America branding. "
+        "Use one introduction and one closing. Never resume narration after signing off. "
         "End with a constructive, grounded takeaway, not a second CTA. Do not repeat paragraphs. "
         f"Target {minutes} minutes, about {minutes * rate} total spoken words including cold_open, "
         f"within {lower}–{upper} words at {rate} words per minute. {STORY_TIMING}"

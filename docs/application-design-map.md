@@ -624,3 +624,9 @@ snapshot reader. It passes candidate pairs to offline MiniCheck and a selected
 subset to Granite. Private shadow.json checkpoints, review.html and exported
 human labels stay outside Studio. No Studio approval or verification records
 are created or updated.
+
+The 25-minute verification path now runs a deterministic
+[integrity preflight](editorial-verification.md#long-form-integrity-preflight)
+before expansion or model review. Structural failures use the existing
+attention outcome. A separate [contextual shadow review](studio-qualification.md#phase-3b-script-integrity-and-contextual-shadow-review)
+can inspect the saved blocked revision privately without changing Studio.

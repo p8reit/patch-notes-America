@@ -77,3 +77,35 @@ def test_revision_changed_during_inference(monkeypatch, tmp_path):
     monkeypatch.setattr(shadow.checks, "measure", measure)
     assert shadow.main(["--live"]) == 2
     assert not list(tmp_path.glob("*/review.html"))
+
+
+def test_context_preserves_evidence_and_prioritizes_disagreements():
+    case = fixture()
+    case["script"]["transcript"] = (
+        "The amber sample was tested. It dissolved in water. "
+        "[0123456789abcdef01234567] CO2 was captured. "
+        "Thanks for listening. [0123456789abcdef01234567] "
+    )
+    case["research"] = {"source_excerpts": [
+        {"id":"v", "excerpt":"Violet dissolved in water."},
+        {"id":"a", "excerpt":"Amber dissolved in water."},
+        {"id":"c", "excerpt":"Carbon dioxide was captured."},
+        {"id":"noise", "excerpt":"1."}]}
+    rows = shadow.extract(case, contextual=True)
+    assert rows[1]["refs"][0]["source"] == "source:a"
+    assert rows[1]["previous"] == rows[0]["text"]
+    assert rows[1]["query"] == "It dissolved in water."
+    assert rows[2]["text"].startswith("[") and rows[2]["query"] == "CO2 was captured."
+    assert rows[2]["refs"][0]["source"] == "source:c"
+    assert rows[3]["route"] == "possible commentary" and not rows[3]["refs"]
+    assert rows[4]["route"] == "citation only" and not rows[4]["refs"]
+    assert not next(r for r in rows if r["field"] == "cold_open")["previous"]
+    rows[2].update(mini=[], guardian=["e3"])
+    assert sorted(rows, key=shadow.context.priority)[0] is rows[2]
+
+
+def test_prior_context_cannot_supply_evidence_by_itself():
+    rows = [dict(id=f"p{i}", field="transcript", text=t, context=t)
+            for i,t in enumerate(["Amber dissolved in water.", "It costs millions.", "It costs millions."])]
+    shadow.context.retrieve(rows, {"e1":dict(source="s",text="Amber dissolved in water.")})
+    assert not rows[1]["refs"] and rows[2]["duplicate"] == rows[1]["id"]

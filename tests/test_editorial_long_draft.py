@@ -461,3 +461,37 @@ def test_misquote_outside_group_requires_fixed_slots(bad):
         assert calls == list(passages)[:9]
         assert [f["quote"] for f in result] == [passages[k]["text"] for k in ("p146", "p154", "p155")]
         assert all(f["severity"] == "blocking" for f in result)
+
+
+@pytest.mark.parametrize("bad", [
+    "Opening. And that’s it for this Hotfix. Another topic follows. Thanks for listening.",
+    "Welcome to Hotfix. An update. Welcome back to Hotfix. A second opening.",
+    "Spoken text. [0123456789abcdef01234567] Another sentence.",
+    "A laboratory found the samples stable in dry air during the initial measurements. " * 2,
+])
+def test_integrity_stops_before_expansion_or_gpu(tmp_path, monkeypatch, bad):
+    store, key = episode(tmp_path, monkeypatch, 240)
+    ep, _, docs = store.get(key)
+    store.revise(key, Stage.SCRIPT, dict(docs["script"], transcript=bad), ep["version"])
+    original = store.get(key)
+    writer = Writer()
+    report = verification.verify_episode(store, key, original[0]["version"], writer, "local")
+    assert report["status"] == "attention"
+    assert all(f["quote"] in bad and f["severity"] == "blocking" for f in report["passes"][0]["findings"])
+    assert not writer.additions and not writer.batches
+    assert store.get(key) == original
+
+
+def test_expansion_keeps_whole_signoff_together(tmp_path, monkeypatch):
+    from app.editorial_integrity import structure
+    from app.editorial_long_draft import _rejection
+    store, key = episode(tmp_path, monkeypatch, 240)
+    ep, _, docs = store.get(key)
+    signoff = "And that’s it for this Hotfix.\n\nThanks for listening."
+    text = docs["script"]["transcript"].replace("Goodbye.", signoff)
+    assert not structure(text)
+    store.revise(key, Stage.SCRIPT, dict(docs["script"], transcript=text), ep["version"])
+    verification.verify_episode(store, key, store.get(key)[0]["version"], Writer(), "local")
+    assert store.get(key)[2]["script"]["transcript"].endswith(signoff)
+    for text in ("Welcome back to Hotfix.", "And that’s it for this Hotfix.", "Thanks for listening."):
+        assert "sign-off" in _rejection(text, "", "", [])

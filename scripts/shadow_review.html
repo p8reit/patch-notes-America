@@ -17,7 +17,7 @@ A missing match may be a retrieval error. Your labels never approve a script or 
 <nav><button id="prev">← Previous</button><span id="position"></span><button id="next">Next →</button><button id="todo">Next unlabelled</button></nav>
 <article>
 <small id="id"></small><h2 id="claim"></h2>
-<details><summary>Parent passage</summary><p id="context"></p></details>
+<details><summary>Previous and parent passages</summary><p id="context"></p></details>
 <div id="refs"></div>
 <label>Human assessment <select id="label">
 <option value="">Choose a verdict</option><option value="supported">Supported</option>
@@ -48,13 +48,13 @@ function compare(k){
 function draw(){
  const r=rows[index];
  get("position").textContent=(index+1)+" / "+rows.length;
- get("id").textContent=r.id+" · "+r.field;
- get("claim").textContent=r.text;get("context").textContent=r.context;
+ get("id").textContent=[r.id,r.field,r.route,r.duplicate&&r.duplicate!==r.id?"Repeated from "+r.duplicate:""].filter(Boolean).join(" · ");
+ get("claim").textContent=r.text;get("context").textContent=[r.previous,r.context].filter(Boolean).join(" ");
  get("refs").replaceChildren();
  for(const ref of r.refs){
   const box=el("section","");box.append(el("b",ref.id+" · "+ref.source),el("p",ref.text));get("refs").append(box);
  }
- if(!r.refs.length)get("refs").append(el("p","No evidence match. Review manually."));
+ if(!r.refs.length)get("refs").append(el("p",["citation only","possible commentary"].includes(r.route)?"Set aside for human review.":"No evidence match. Review manually."));
  get("label").value=labels[index];
  get("result").textContent=labels[index]?"MiniCheck — "+verdict(r,"mini")+" · Granite — "+verdict(r,"guardian"):"Choose a verdict to reveal checker results.";
  get("status").textContent=labels.filter(Boolean).length+" of "+rows.length+" labelled";

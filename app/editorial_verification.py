@@ -7,6 +7,7 @@ from collections.abc import Iterator
 from copy import deepcopy
 from decimal import Decimal
 from app.editorial_long_draft import extend_draft
+from app.editorial_integrity import integrity_findings
 from app.editorial_workflow import Stage, fingerprint
 from app.editorial_local_writer import (load_policy, MAX_RESPONSE, request_structured,
                                         SCRIPT_RESPONSE_SCHEMA, FINDINGS_RESPONSE_SCHEMA,
@@ -1156,6 +1157,8 @@ def review_and_correct(research, script, writer, corrections=MAX_CORRECTIONS, *,
             break
         if revised == script:
             break
+        if not preview and integrity_findings(revised, policy):
+            break
         if duration_gap(revised, policy) > duration_gap(script, policy):
             logging.getLogger(__name__).warning(
                 "Rejected editorial correction: spoken word-count distance from target range increased")
@@ -1192,7 +1195,11 @@ def verify_episode(store,episode_id,version,writer,model,corrections=MAX_CORRECT
     focused = (script.get("target_minutes") == 25
                and opening_only((script.get("editor_feedback") or {}).get("request", ""))
                and callable(getattr(writer, "structured", None)))
-    if focused:
+    integrity = integrity_findings(script, policy)
+    if integrity:
+        # Keep the exact saved revision. No GPU review or automatic rewrite.
+        reports = [{"digest": fingerprint(script), "findings": integrity}]
+    elif focused:
         # Review every field but do not expand or rewrite outside the requested edit.
         findings = review_script(research, script, writer, batched=True)
         reports = [{"digest": fingerprint(script), "findings": findings}]
@@ -1203,7 +1210,7 @@ def verify_episode(store,episode_id,version,writer,model,corrections=MAX_CORRECT
         try:
             script = extend_draft(research, script, writer, policy)
             stage = "Verification"
-            findings = review_script(research, script, writer, batched=True)
+            findings = integrity_findings(script, policy) or review_script(research, script, writer, batched=True)
         except ValueError as exc:
             # Report the transport class without including request bodies or URLs.
             cause = exc.__cause__

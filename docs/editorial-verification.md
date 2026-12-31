@@ -93,3 +93,17 @@ This is a separate model call, not independent external fact checking.
 No new source retrieval or arithmetic proof is implied. The same local writer
 may be shared with other workers; see [shared GPU integration](editorial-shared-gpu.md).
 The correction logic does not change that integration.
+
+## Long-form integrity preflight
+
+Before model verification or length repair, the Studio verification path
+checks saved 25-minute scripts for deterministic spoken-text defects and
+explicit repeated or misplaced Hotfix greetings and sign-offs. A structural
+block returns attention on the exact revision without calling the model or
+automatically rewriting the script. A word-count gap alone still permits
+bounded repair. Expansion inserts material before a recognized closing,
+rejects new greeting and sign-off cues and rechecks the assembled draft.
+The prompt requests one introduction and one closing. Cue checks cannot
+prove the presence or quality of a natural introduction or ending. Human
+review remains necessary. This code takes effect in Studio only after a
+separate candidate deployment. Existing verification records remain intact.

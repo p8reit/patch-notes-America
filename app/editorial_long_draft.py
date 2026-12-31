@@ -3,6 +3,7 @@ import json
 import math
 from collections import Counter
 from app.editorial_progress import progress
+from app.editorial_integrity import CLOSE, OPEN, markers
 import re
 
 from app.editorial_local_writer import EXPANSION_RESPONSE_SCHEMA, MAX_RESPONSE
@@ -26,6 +27,8 @@ def _phrases(words, size):
 def _rejection(text, cold_open, body, additions):
     if SOURCE_TAG.search(text) or SPOKEN_EMPHASIS.search(text) or WEB_ADDRESS.search(text):
         return "source ID, Markdown emphasis or web address in spoken text"
+    if OPEN.search(text) or CLOSE.search(text):
+        return "new introduction or sign-off in expansion"
     words = _words(text)
     intro = _words(cold_open)[:REPEATED_WORDS]
     if len(intro) >= 6 and tuple(intro) in _phrases(words, len(intro)):
@@ -57,6 +60,9 @@ def extend_draft(research: dict, script: dict, writer, policy: dict) -> dict:
     body = script["transcript"]
     breaks = list(re.finditer(r"\n[ \t]*\n+", body)) or list(re.finditer(r"(?<=[.!?])\s+", body))
     cut = breaks[-1].start() if breaks else len(body)
+    signoffs = markers(CLOSE, body)
+    if signoffs:
+        cut = signoffs[0][0]
     before, ending = body[:cut].rstrip(), body[cut:].lstrip()
     additions = []
     planned = math.ceil((target - actual) / 320)

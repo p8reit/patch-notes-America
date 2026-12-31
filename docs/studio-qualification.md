@@ -341,3 +341,51 @@ Share only the aggregate terminal summary and human comparison counts.
 The saved Studio verification status remains authoritative. The shadow
 review does not resolve mechanical blockers, validate runtime, clear release
 gates or replace the required human approvals.
+
+## Phase 3B script integrity and contextual shadow review
+
+Install from the integration branch in Ubuntu WSL. Keep the Phase 3 baseline
+directory, exported labels and saved script intact. Use the existing Phase 2C
+images. No rebuild of the Studio service is needed for the shadow experiment.
+
+```bash
+cd ~/repos/patch-notes-v2-clean &&
+test "$(git branch --show-current)" = integration/studio-v2 &&
+git pull --ff-only origin integration/studio-v2 &&
+sudo -v &&
+./studio-qualify shadow --contextual --sudo-docker
+```
+
+This prints the current verification status, structural inventory and retrieval
+plan without GPU calls. Sign-off cues count phrases, so a closing followed by
+thanks can contribute two cues. The exact duplicate counts are descriptive.
+Repeated words count later copies of exact transcript passages. They do not
+estimate how much audio to remove.
+
+During an idle window the following explicit diagnostic can evaluate the
+unchanged blocked revision privately. It cannot clear any finding or issue a
+Studio report.
+
+```bash
+sudo -v && ./studio-qualify shadow --contextual --live --sudo-docker
+```
+
+For an interruption, append `--resume PATH` with the new printed directory.
+Keep the same commit and flags. Never resume a Phase 3 baseline as Phase 3B.
+
+Each clause retains its original ID and wording. The checker query omits
+bracketed 24-hex IDs. ID-only fragments and a narrow list of likely greetings,
+transitions and sign-offs go to human review without a model verdict.
+Questions with possible factual claims remain eligible. The matcher expands
+CO2 spellings, discounts frequent terms and ignores very short evidence
+fragments. Matching nonnumeric terms from the clause are required. Previous
+and parent passages can break retrieval ties for context-dependent clauses,
+but never serve as research or silently supply a pronoun's meaning.
+
+The offline review lists model disagreements first, then unmatched and
+flagged candidates, supported candidates, possible commentary and repeats.
+Repeated occurrences remain individually reviewable. Save labels separately
+for each review order. Compare matching clause IDs across runs and check the
+actual sources before crediting an apparent improvement. Counts alone cannot
+measure accuracy. No match, commentary and citation-only rows need manual
+inspection. The real episode and human label files stay out of Git.
