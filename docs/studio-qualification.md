@@ -146,16 +146,18 @@ Exit 1 indicates incomplete trials. Read quality scores even on exit 0.
 
 | Profile | Trials | Comparison |
 | --- | ---: | --- |
+| `--profile calibrate` | 8 | Compare two review methods on both models and two seeds |
 | `--profile screen` | 2 | One baseline per model |
 | `--profile tune` (default) | 16 | Optimize one setting at a time, repeat each finalist |
 | `--profile grid` | 56 | All combinations plus both repeats |
 
 Each trial checks 12 supported statements, six contradictions and six
-unsupported claims against fictional evidence with Studio's verification
-parser. Compare Gemma 3 12B and Llama 3.1 8B at 8192, 12288 and 16384 tokens,
+unsupported claims against fictional evidence. Baseline answers go through
+Studio's verification parser. Compare Gemma 3 12B and Llama 3.1 8B at 8192, 12288 and 16384 tokens,
 temperatures 0.1, 0.2 and 0.4 and batches of 4, 8 and 12 passages.
-Ranking favors completion, coverage, fewer misses, correct evidence and issue
-type, then fewer false alarms before inference time. Timing uses Ollama prompt
+Ranking favors completion, coverage and total correct passages. Ties favor
+fewer misses, then fewer evidence or issue errors, fewer false alarms and
+finally faster inference. Rows show input/output token counts. Timing uses Ollama prompt
 and generation durations, excluding model loads. Cache effects can influence
 timings. Sampled peak memory includes other GPU users and may miss short peaks.
 The JSON records model residency separately. Partial GPU offload is possible.
@@ -166,3 +168,34 @@ Revision 4 reached 11,615 prompt plus 4,769 generated tokens before truncating.
 The context table uses that historical lower bound, not a new long-input run.
 Keep dense reviews split. Validate finalists against real long-form evidence
 and a full 25-minute episode before considering any production change.
+
+## Phase 2B verification calibration
+
+The first RTX 3060 tuning run completed all 16 trials. Across eight trials
+Gemma flagged 95 of 96 supported passages. Llama flagged 59 and missed 14
+of 96 defects. These are repeated observations of 24 fictional passages.
+They cannot establish the error rate on a real episode.
+
+Run the comparison in the Git checkout during an idle window.
+
+```bash
+sudo -v && ./studio-qualify benchmark --profile calibrate --live --device gpu --sudo-docker
+./studio-qualify report
+```
+
+This experiment fixes context at 12288, temperature at 0.4 and batch size
+at eight. It compares the original findings prompt with a worked-example
+prompt and a separate verdict schema. Both see identical passages and
+evidence. Seed 41 runs baseline first and seed 73 reverses the order.
+The isolated classifier requires exactly one verdict per passage. It checks
+the evidence ID for supported and contradictory claims and requires an empty
+reference for unsupported claims. Baseline supported claims need no citation.
+Consequently, wrong citations can penalize the classifier even when the
+baseline would receive credit for silence. The experiment measures the
+combined prompt and schema change.
+
+Compare the paired totals for each model over 48 decisions per method.
+Check each seed for fewer false alarms without more misses, evidence errors
+or invalid batches. An incomplete comparison has no paired total. Calibration
+never recommends a configuration or changes Studio's review behavior.
+Keep the original verification and human review gates for real episodes.

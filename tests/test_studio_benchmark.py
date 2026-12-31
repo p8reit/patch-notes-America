@@ -242,3 +242,50 @@ def test_inaccessible_host_uses_locked_down_probe(tmp_path, monkeypatch, result,
     monkeypatch.setattr(docker, "docker", probe)
     assert docker.idle_check("image", tmp_path) is idle
     assert not list(tmp_path.iterdir())
+
+
+def test_paired_calibration_and_resume():
+    rows = []
+    for setting in b.sequence("calibrate", rows):
+        rows.append(b.trial(setting, measured, lambda _: None))
+    assert len(rows) == 8
+    assert all(r["correct"] == 24 and r["complete"] for r in rows)
+    for model in b.MODELS:
+        settings = [r["settings"] for r in rows if r["settings"]["model"] == model]
+        assert [s["method"] for s in settings] == ["baseline", "classify", "classify", "baseline"]
+        for seed in (41, 73):
+            assert [dict(s, method=None) for s in settings if s["seed"] == seed] == [
+                dict(b.config(model, 12288, 0.4, 8, seed), method=None)] * 2
+    assert list(b.sequence("calibrate", rows[:3])) == [r["settings"] for r in rows[3:]]
+    report = dict(mode="gpu", finished=True, profile="calibrate", trials=rows)
+    assert b.recommend(report) is None
+    assert runner.summary(report).count("correct=48/48") == 4
+    assert "correct=48/48" not in runner.summary(dict(report, mode="simulation"))
+    assert b.workload_digest("calibrate") != b.workload_digest()
+
+
+def test_classification_errors_and_strict_coverage():
+    control = next(b.packets(4))
+    packet = b.classification_packet(control)
+    assert packet[0].split("INPUT JSON:")[1] == control[0].split("INPUT JSON:")[1]
+    assert packet[1]["required"] == list(packet[2])
+    rows = {k: dict(verdict="supported", evidence_ref=ref) for k, (_, ref) in packet[-1].items()}
+    rows["p1"].update(verdict="unsupported", evidence_ref="")
+    rows["p2"].update(verdict="contradiction", evidence_ref=rows["p3"]["evidence_ref"])
+    rows["p4"]["evidence_ref"] = ""
+    assert b.score_classifications(json.dumps(rows), packet) == dict(
+        missed=["p3"], false_positives=["p1"], wrong_evidence_or_kind=["p2", "p4"])
+    for invalid in ({}, dict(rows, p5={}), dict(rows, p2=dict(rows["p2"], evidence_ref="e99")),
+                    dict(rows, p1=dict(rows["p1"], verdict="maybe")), dict(rows, p3=None)):
+        with pytest.raises(ValueError):
+            b.score_classifications(json.dumps(invalid), packet)
+    with pytest.raises(ValueError, match="Duplicate"):
+        b.score_classifications('{"p1":{},' + json.dumps(rows)[1:], packet)
+
+
+def test_rank_penalizes_flagging_every_passage():
+    base = b.trial(b.config(b.MODELS[0]), measured, lambda _: None)
+    alarm = dict(base, correct=12, false_positives=12)
+    better = dict(base, correct=16, missed=3, false_positives=5)
+    fewer_misses = dict(base, correct=16, missed=1, false_positives=7)
+    assert b.rank(fewer_misses) < b.rank(better) < b.rank(alarm)

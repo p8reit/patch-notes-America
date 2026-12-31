@@ -124,23 +124,28 @@ def simulate(payload, call):
     # Perfect labels exercise the pipeline only, never model selection.
     packet = json.loads(payload["messages"][-1]["content"].split("INPUT JSON:\n")[1])
     rows = []
+    answers = {}
     for key in packet["passages"]:
         source, _, label = bench.CORPUS[int(key[1:])-1]
+        ref = next(k for k, v in packet["evidence"].items() if v["text"] == source)
+        answers[key] = dict(verdict="supported" if label == "clean" else label,
+                            evidence_ref="" if label == "unsupported" else ref)
         if label == "clean":
             continue
-        ref = next(k for k, v in packet["evidence"].items() if v["text"] == source)
         rows.append(dict(passage_id=key, severity="blocking", reason="Synthetic test finding",
                          kind=label, evidence_ref=ref if label == "contradiction" else ""))
     call["seconds"] = 0
-    return json.dumps(dict(done=True, message=dict(content=json.dumps(dict(findings=rows))))).encode()
+    result = dict(findings=rows) if "findings" in payload["format"]["properties"] else answers
+    return json.dumps(dict(done=True, message=dict(content=json.dumps(result)))).encode()
 
 
 def line(row):
     s = row["settings"]
-    return (f"{s['model']} ctx={s['context']} temp={s['temperature']} batch={s['batch']} seed={s['seed']} "
+    method = s["method"] + " " if "method" in s else ""
+    return (f"{method}{s['model']} ctx={s['context']} temp={s['temperature']} batch={s['batch']} seed={s['seed']} "
             f"correct={row['correct']}/24 missed={row['missed']} false={row['false_positives']} "
             f"wrong={row['wrong_evidence_or_kind']} failed={row['failures']} "
-            f"time={row['wall_seconds']}s tok/s={row['tokens_per_second']} peakMiB={row['peak_mib']}")
+            f"tokens={row['input_tokens']}/{row['output_tokens']} time={row['wall_seconds']}s tok/s={row['tokens_per_second']} peakMiB={row['peak_mib']}")
 
 
 def summary(report):
@@ -154,7 +159,16 @@ def summary(report):
         complete = [r for r in rows if r["complete"]]
         if rows:
             output.append(f"{model} completed {len(complete)}/{len(rows)}")
-        if complete and report["mode"] != "simulation":
+        if report["profile"] == "calibrate":
+            if len(complete) == 4 and report["mode"] != "simulation":
+                for method in ("baseline", "classify"):
+                    pair = [r for r in complete if r["settings"]["method"] == method]
+                    totals = {k: sum(r[k] for r in pair) for k in
+                              ("correct", "missed", "false_positives", "wrong_evidence_or_kind")}
+                    output.append(f"{model} {method} correct={totals['correct']}/48 "
+                                  f"missed={totals['missed']} false={totals['false_positives']} "
+                                  f"wrong={totals['wrong_evidence_or_kind']}")
+        elif complete and report["mode"] != "simulation":
             output.append("Best observed: " + line(min(complete, key=bench.rank)))
     output.extend(line(row) for row in sorted(report["trials"], key=bench.rank))
     if report.get("pause"):
@@ -261,7 +275,7 @@ def process_failure(exc):
 
 def main(argv):
     parser = argparse.ArgumentParser(prog="studio-qualify benchmark", description=__doc__)
-    parser.add_argument("--profile", choices=("screen", "tune", "grid"), default="tune")
+    parser.add_argument("--profile", choices=("screen", "tune", "grid", "calibrate"), default="tune")
     parser.add_argument("--live", action="store_true", help="Measure the local models instead of simulating")
     parser.add_argument("--device", choices=("cpu", "gpu"))
     parser.add_argument("--sudo-docker", action="store_true")
@@ -278,7 +292,7 @@ def main(argv):
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BlockingIOError:
         parser.error("A benchmark is already running")
-    identity = dict(commit=git("rev-parse", "HEAD"), workload=bench.workload_digest(),
+    identity = dict(commit=git("rev-parse", "HEAD"), workload=bench.workload_digest(args.profile),
                     profile=args.profile, mode=args.device or "simulation")
     if args.resume:
         folder = args.resume.resolve()
