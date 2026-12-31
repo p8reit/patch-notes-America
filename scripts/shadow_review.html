@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Plastic · Revision 4 · Private evidence review</title>
+<style>
+body{background:#101820;color:#e5f0f3;font:17px/1.5 system-ui;margin:auto;padding:3vw;max-width:920px;overflow-wrap:anywhere;color-scheme:dark}
+header,nav{display:flex;flex-wrap:wrap;justify-content:space-between;gap:.6rem;align-items:center}
+h1{font-size:1.6rem;margin:0}small,strong{color:#f4bf71}button,select{font:inherit;color:inherit;padding:.5rem;border:1px solid #809399;border-radius:.4rem;background:#233340;cursor:pointer}
+button:disabled{opacity:.45}article{background:#192732;border-radius:1rem;padding:1.4rem;margin:1rem 0}
+h2{font:1.35rem/1.4 Georgia,serif}section{border-left:4px solid #60ceb9;padding-left:1rem;margin:1rem 0}
+#result{padding:.8rem;background:#1e4245}#status{font-weight:600}summary{cursor:pointer}
+</style>
+<header><h1>Plastic · Revision 4</h1><strong>PRIVATE · PRODUCTION HOLD</strong></header>
+<p>Judge each clause against the displayed evidence. Read the full script and approved research separately.
+A missing match may be a retrieval error. Your labels never approve a script or change Studio.</p>
+<nav><button id="prev">← Previous</button><span id="position"></span><button id="next">Next →</button><button id="todo">Next unlabelled</button></nav>
+<article>
+<small id="id"></small><h2 id="claim"></h2>
+<details><summary>Parent passage</summary><p id="context"></p></details>
+<div id="refs"></div>
+<label>Human assessment <select id="label">
+<option value="">Choose a verdict</option><option value="supported">Supported</option>
+<option value="unsupported">Insufficient evidence</option><option value="contradiction">Contradicted</option>
+<option value="uncertain">Needs context</option><option value="skip">Nonfactual</option></select></label>
+<p id="result" aria-live="polite"></p>
+</article>
+<p id="status"></p><p id="metrics"></p>
+<button id="save">Save labels</button> <label>Restore labels <input id="load" style="max-width:100%" type="file" accept=".json"></label>
+<p>Save before closing. Labels stay in memory until exported. Keep the exported file private.
+Only supported, insufficient and contradicted verdicts enter comparison counts.
+Granite reviews a selected subset. Its counts cannot be compared directly with MiniCheck’s full sample.</p>
+<script>
+const rows=/*ROWS*/,run="RUN_DIGEST",get=id=>document.getElementById(id);
+let index=0, labels=rows.map(()=>"");
+const choices=Array.from(get("label").options,o=>o.value);
+function el(tag,text){const e=document.createElement(tag);e.textContent=text;return e}
+function verdict(r,k){return !r[k]?"not checked":r[k].length?"support from "+r[k].join(", "):"flagged"}
+function compare(k){
+ let n=0,falseAlarms=0,misses=0;
+ rows.forEach((r,i)=>{
+  const v=labels[i];if(!r[k]||!["supported","unsupported","contradiction"].includes(v))return;
+  n++;if(v==="supported"&&!r[k].length)falseAlarms++;
+  if(v!=="supported"&&r[k].length)misses++;
+ });
+ return n+" compared, "+falseAlarms+" false alarms, "+misses+" misses";
+}
+function draw(){
+ const r=rows[index];
+ get("position").textContent=(index+1)+" / "+rows.length;
+ get("id").textContent=r.id+" · "+r.field;
+ get("claim").textContent=r.text;get("context").textContent=r.context;
+ get("refs").replaceChildren();
+ for(const ref of r.refs){
+  const box=el("section","");box.append(el("b",ref.id+" · "+ref.source),el("p",ref.text));get("refs").append(box);
+ }
+ if(!r.refs.length)get("refs").append(el("p","No evidence match. Review manually."));
+ get("label").value=labels[index];
+ get("result").textContent=labels[index]?"MiniCheck — "+verdict(r,"mini")+" · Granite — "+verdict(r,"guardian"):"Choose a verdict to reveal checker results.";
+ get("status").textContent=labels.filter(Boolean).length+" of "+rows.length+" labelled";
+ get("metrics").textContent="MiniCheck — "+compare("mini")+" · Granite — "+compare("guardian");
+ get("prev").disabled=!index;get("next").disabled=index===rows.length-1;get("todo").disabled=labels.every(Boolean);
+}
+get("label").onchange=e=>{labels[index]=e.target.value;draw()};
+get("prev").onclick=()=>{index--;draw()};get("next").onclick=()=>{index++;draw()};
+get("todo").onclick=()=>{do{index=(index+1)%rows.length}while(labels[index]);draw()};
+get("save").onclick=()=>{
+ const a=el("a","");a.href=URL.createObjectURL(new Blob([JSON.stringify({run,labels})],{type:"application/json"}));
+ a.download="plastic-r4-labels.json";a.click();setTimeout(()=>URL.revokeObjectURL(a.href),5000);
+};
+get("load").onchange=async e=>{
+ try{
+ const data=JSON.parse(await e.target.files[0].text());
+ if(data.run!==run||!Array.isArray(data.labels)||data.labels.length!==rows.length||!data.labels.every(v=>choices.includes(v)))throw Error();
+ if(labels.some(Boolean)&&!confirm("Replace the current labels with this saved set?"))return;
+ labels=data.labels;index=Math.max(0,labels.indexOf(""));draw();
+ }catch{alert("Choose a label file saved for this review.")}
+};draw();
+</script></html>

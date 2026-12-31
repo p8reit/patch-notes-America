@@ -268,3 +268,76 @@ from report.json. This assumes two sources per claim and similar lengths.
 It excludes retrieval, claim extraction and editorial review. A word count
 alone cannot establish claim count or episode runtime. Keep production on
 hold pending human review of real evidence, script, audio and release.
+
+## Phase 3 private shadow review
+
+This isolated evaluation is limited to the recyclable plastic episode
+`d949ad663357421a8dcff3688577f73d`, saved revision 4. Use the existing
+Phase 2C images from TowerDoom. The worker checks their model revisions
+against the recorded trial before scoring. Review the model terms before
+using private material. This run does not authorize commercial use.
+
+```bash
+cd ~/repos/patch-notes-v2-clean &&
+test "$(git branch --show-current)" = integration/studio-v2 &&
+git pull --ff-only origin integration/studio-v2 &&
+sudo -v &&
+./studio-qualify shadow --sudo-docker
+```
+
+The plan checks the saved verification status, script and approved research
+digests. It counts candidates without calling a model. Leave Studio running
+and use an idle window for the GPU run.
+
+```bash
+sudo -v && ./studio-qualify shadow --live --sudo-docker
+```
+
+The live command repeats the plan. It checks that the episode version and
+digests still match before each batch and after inference. It shares the
+benchmark lock, idle checks and queue monitor. Only selected evidence and
+clause text go to the offline worker over stdin. No production directory
+is mounted in the model container. No edits, approvals, job retries,
+rendering or publishing occur. After a pause, use the directory printed
+by this run in place of PATH.
+
+```bash
+sudo -v && ./studio-qualify shadow --live --sudo-docker --resume PATH
+```
+
+A new commit, changed episode or completed run requires a new evaluation.
+The next run reuses completed batches only from a matching checkpoint.
+The private shadow directory contains shadow.json with plaintext clauses,
+evidence, model results and batch metrics. Completed runs also have
+review.html. Keep both private. The separate benchmark report command
+does not display shadow results.
+
+### How to interpret results
+
+Studio's passage and clause splitters retain script IDs, parent text,
+cold open and description. This includes questions, transitions and opinions.
+The harness prioritizes Studio's phrase and number matches, then ranks
+shared words by inverse document frequency. It takes at most two distinct
+excerpts per clause, including supported research statements. These can
+come from the same source. Missing matches require manual review.
+
+MiniCheck scores each candidate separately. A single positive pair counts
+as provisional support. Granite checks all clauses with candidates and no
+MiniCheck support plus a repeatable 10% sample of positive clauses, rounded
+up. Both use the same candidates. Shared retrieval errors can fool both
+models. The counters measure disagreement, not accuracy.
+
+Open review.html locally in a browser. Read the parent passage and evidence,
+then label the clause before checking the model decisions. Use Needs context
+for retrieval gaps and Nonfactual for commentary. Save labels before closing
+and restore the exported JSON to continue. The label file is private. The
+comparison counts only decisive labels. Check all disagreements, missed
+defects, unsupported numbers, attribution and qualifiers against the full
+approved dossier. Review unmatched passages and the complete script.
+Granite's selected subset is biased toward MiniCheck flags. Avoid comparing
+its error rate directly to MiniCheck's overall rate.
+
+Share only the aggregate terminal summary and human comparison counts.
+The saved Studio verification status remains authoritative. The shadow
+review does not resolve mechanical blockers, validate runtime, clear release
+gates or replace the required human approvals.

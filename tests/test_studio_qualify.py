@@ -191,3 +191,18 @@ def test_one_command_snapshot_and_explicit_model_gate(tmp_path):
     assert "automatic rendering enabled" in result.stdout and "Live model replay not run" in result.stdout
     report, = tmp_path.rglob("report.json")
     assert json.loads(report.read_text())["stage"] == "replay"
+
+
+def test_shadow_snapshot_read_only(tmp_path, monkeypatch, capsys):
+    from scripts import studio_shadow
+    root = tmp_path / "editorial"
+    key = sample(root)
+    monkeypatch.setattr(cli, "DEFAULT", root)
+    monkeypatch.setattr(cli, "PLASTIC", key)
+    monkeypatch.setattr(cli, "STATE", tmp_path / "qualification")
+    before = {p.name: p.read_bytes() for p in root.glob("*.sqlite3")}
+    assert studio_shadow.main([]) == 0
+    out = capsys.readouterr().out
+    assert "verification failed" in out and "Plan only" in out
+    assert "Private" not in out
+    assert before == {p.name: p.read_bytes() for p in root.glob("*.sqlite3")}

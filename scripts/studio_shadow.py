@@ -1,0 +1,180 @@
+"""Private read-only comparison on the saved plastic script. Never issue a verification report."""
+import argparse
+from collections import Counter
+import fcntl
+import json
+import math
+import os
+from pathlib import Path
+import re
+import subprocess
+import tempfile
+
+from app import editorial_verification as review
+from app.editorial_workflow import fingerprint
+from scripts import qualification_checkers as checks, qualification_docker as docker
+from scripts import studio_benchmark as runner, studio_qualify as cli
+
+REVISIONS = {"mini": "96eafd01cee2d16cf81aaa2fb226b14f422a37b3",
+             "guardian": "b3421eda4ba6fc9f9a71121d7e62de08827469a4"}
+STOP = set("the and for are was were this that with from have has had will can not but they their "
+           "its our what about into here just there these those how who when why you your".split())
+
+
+def terms(text):
+    return {t for t in re.findall(r"\w+", text.casefold()) if (len(t) >= 3 or any(c.isdigit() for c in t))
+            and t not in STOP}
+
+
+def extract(case):
+    passages = review.script_passages(case["script"])
+    claims = review.claim_passages(passages)
+    evidence = review.evidence_passages(case["research"])
+    leads = review.evidence_matches(claims, evidence)
+    index = {eid: terms(e["text"]) for eid, e in evidence.items()}
+    counts = Counter(t for tokens in index.values() for t in tokens)
+    rows = []
+    for pid, claim in claims.items():
+        tokens = terms(claim["text"])
+        def weight(eid):
+            overlap = tokens & index[eid]
+            return sum(1 / counts[t] for t in sorted(overlap))
+        ranked = sorted(index, key=lambda eid: (-weight(eid), int(eid[1:])))
+        candidates = dict.fromkeys([*leads.get(pid, []), *(e for e in ranked if tokens & index[e])])
+        refs = []
+        seen = set()
+        for eid in candidates:
+            snippet = evidence[eid]
+            if snippet["text"] not in seen:
+                refs.append(dict(id=eid, **snippet))
+                seen.add(snippet["text"])
+            if len(refs) == 2:
+                break
+        rows.append(dict(id=pid, field=claim["field"], text=claim["text"],
+                         context=passages[claim.get("parent", pid)]["text"], refs=refs))
+    return rows
+
+
+def select(rows, digest):
+    eligible = [r for r in rows if r["refs"]]
+    flags = [r for r in eligible if not r["mini"]]
+    passes = sorted((r for r in eligible if r["mini"]),
+                    key=lambda r: fingerprint([digest, r["id"]]))
+    return flags + passes[:math.ceil(len(passes)/10)]
+
+
+def load(args):
+    case = cli.read_source(args)
+    info = {}
+    cli.plan_case(case, None, info)
+    if case["episode"] != cli.PLASTIC or case["revision"] != 4:
+        raise runner.Pause("Expected plastic revision 4. Inspect the current revision with diagnose.")
+    if case["auto_render"] or case["verifying"] or case["editing"] or case["writing_busy"] or case["status"] == "running":
+        raise runner.Pause("Studio busy or automatic rendering enabled. Leave it running.")
+    return case, info["diagnostics"]
+
+
+def save(folder, state):
+    with tempfile.NamedTemporaryFile(dir=folder, mode="w", delete=False) as out:
+        json.dump(state, out)
+    os.replace(out.name, folder / "shadow.json")
+
+
+def evaluate(folder, state, check):
+    rows = state["rows"]
+    for name in ("mini", "guardian"):
+        targets = rows if name == "mini" else select(rows, state["identity"]["digest"])
+        pending = [r for r in targets if r["refs"] and name not in r]
+        for start in range(0, len(pending), 64):
+            chunk = pending[start:start+64]
+            check()
+            print(f"{name} checking {len(chunk)} clauses, {len(pending)-start} remaining", flush=True)
+            pairs = [(ref["text"], row["text"]) for row in chunk for ref in row["refs"]]
+            result = checks.measure(name, runner, inputs=pairs, revision=REVISIONS[name])
+            answers = iter(result.pop("answers"))
+            for row in chunk:
+                row[name] = [ref["id"] for ref in row["refs"] if next(answers)]
+            state["batches"].append(dict(checker=name, **result))
+            save(folder, state)
+    check()
+
+
+def summary(state):
+    rows = state["rows"]
+    checked = [r for r in rows if "mini" in r]
+    audited = [r for r in checked if "guardian" in r]
+    return (f"Shadow only | PRODUCTION HOLD | clauses {len(rows)} | no evidence match "
+            f"{sum(not r['refs'] for r in rows)} | MiniCheck evaluated {len(checked)} | "
+            f"flagged {sum(not r['mini'] for r in checked)} | Granite evaluated {len(audited)} | "
+            f"verdict disagreements {sum(bool(r['mini']) != bool(r['guardian']) for r in audited)} | "
+            f"source disagreements {sum(bool(r['mini'] and r['guardian']) and not set(r['mini']).intersection(r['guardian']) for r in audited)}")
+
+
+def main(argv):
+    parser = argparse.ArgumentParser(prog="studio-qualify shadow", description=__doc__)
+    parser.add_argument("--live", action="store_true", help="Run isolated GPU checkers on private pairs")
+    parser.add_argument("--sudo-docker", action="store_true")
+    parser.add_argument("--resume", type=Path)
+    parser.set_defaults(episode=cli.PLASTIC, data_dir=None, case=None)
+    args = parser.parse_args(argv)
+    docker.USE_SUDO = args.sudo_docker
+    root = cli.STATE
+    root.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if root.is_symlink() or root.stat().st_uid != os.getuid() or root.stat().st_mode & 0o077:
+        parser.error("Use a private qualification directory")
+    lock = (root / "benchmark.lock").open("a")
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        parser.error("A benchmark is running")
+    try:
+        case, diag = load(args)
+        identity = dict(commit=cli.git("rev-parse", "HEAD"), models=REVISIONS,
+                        **{k: case[k] for k in ("episode", "revision", "version", "digest", "research_digest")})
+        print(f"Plastic revision 4 | verification {case['status']} | {diag['words']} words | "
+              f"mechanical blockers {diag['mechanical_blockers']}", flush=True)
+        rows = extract(case)
+        if not rows or not any(row["refs"] for row in rows):
+            raise runner.Pause("No claim/evidence pairs. Review the approved research manually.")
+        if not args.live:
+            if args.resume:
+                parser.error("Use --live for resume")
+            print(f"Plan only | clauses {len(rows)} | candidate pairs {sum(len(r['refs']) for r in rows)} | "
+                  f"unmatched {sum(not r['refs'] for r in rows)} | PRODUCTION HOLD")
+            return 0
+        if args.resume:
+            folder = args.resume.resolve()
+            if folder.parent != root.resolve() or not folder.name.startswith("shadow-"):
+                parser.error("Use the printed private shadow directory")
+            state = json.loads((folder/"shadow.json").read_text())
+            if state["identity"] != identity or state["finished"] or [
+                    {k:v for k,v in r.items() if k not in REVISIONS} for r in state["rows"]] != rows:
+                parser.error("Changed or completed run. Start a fresh shadow check.")
+        else:
+            folder = Path(tempfile.mkdtemp(prefix="shadow-", dir=root))
+            state = dict(identity=identity, rows=rows, batches=[], finished=False)
+            save(folder, state)
+        print("Private shadow directory", folder, flush=True)
+
+        def unchanged():
+            current, _ = load(args)
+            if any(current[k] != identity[k] for k in ("episode", "revision", "version", "digest", "research_digest")):
+                raise runner.Pause("Revision or research changed. Start a new shadow run.")
+
+        evaluate(folder, state, unchanged)
+        template = Path(__file__).with_name("shadow_review.html").read_text()
+        data = json.dumps(state["rows"]).replace("<", "\\u003c")
+        with (folder / "review.html").open("x") as out:
+            out.write(template.replace("RUN_DIGEST", fingerprint(state["rows"])).replace("/*ROWS*/", data))
+        state["finished"] = True
+        save(folder, state)
+        print(summary(state))
+        print("Inspect review.html privately. Human review required. No Studio records changed.")
+        return 0
+    except runner.Pause as exc:
+        print("Paused.", exc)
+    except subprocess.CalledProcessError as exc:
+        print(runner.process_failure(exc))
+    except (Exception, KeyboardInterrupt) as exc:
+        print(f"Shadow paused ({type(exc).__name__}). Check diagnose, model revisions and Docker access.")
+    return 2

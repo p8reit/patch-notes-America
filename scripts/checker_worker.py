@@ -1,4 +1,4 @@
-"""Runs only in the disposable offline checker container. Inputs are fictional pairs."""
+"""Runs only in the disposable offline checker container. Document and claim pairs arrive via stdin."""
 import json
 import math
 import re
@@ -31,6 +31,8 @@ def main():
         identity = json.load(source)
     if identity["model"] != spec["model"] or not torch.cuda.is_available():
         raise RuntimeError("Wrong model or no CUDA")
+    if spec.get("revision") and spec["revision"] != identity.get("revision"):
+        raise RuntimeError("Unexpected checker revision")
     start = monotonic()
     tok = AutoTokenizer.from_pretrained("/checker", local_files_only=True, trust_remote_code=False)
     mini = spec["model"] == "lytang/MiniCheck-Flan-T5-Large"

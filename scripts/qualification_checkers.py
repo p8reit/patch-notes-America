@@ -1,4 +1,4 @@
-"""Isolated binary support tests. No episode access or approval decisions."""
+"""Binary support tests and offline pair inference. No Studio mounts or approval decisions."""
 import json
 from pathlib import Path
 import re
@@ -76,14 +76,18 @@ def score(answers):
     return groups
 
 
-def measure(name, runner):
+def measure(name, runner, *, inputs=None, revision=None):
     image = "studio-checker-" + name + ":phase2c"
     studio = docker.studio_image()
     runner.ready(studio)
     device = runner.gpu_sample()
     if device["utilization"] > 10:
         raise runner.Pause("GPU is busy. Leave existing workloads running.")
-    body = json.dumps(dict(model=MODELS[name], pairs=pairs())).encode()
+    batch = pairs() if inputs is None else inputs
+    spec = dict(model=MODELS[name], pairs=batch)
+    if revision:
+        spec["revision"] = revision
+    body = json.dumps(spec).encode()
     worker = Path(__file__).with_name("checker_worker.py").read_text()
     server = docker.docker("run", "-d", "--rm", *docker.ISOLATION, "--network=none",
                            "--gpus=device=0", "--memory=16g", "--memory-swap=16g", "--cpus=2",
@@ -99,8 +103,13 @@ def measure(name, runner):
         result = json.loads(raw)
         if result["identity"]["model"] != MODELS[name] or result["allocated_mib"] <= 0:
             raise runner.Pause("Model or CUDA allocation mismatch.")
+        if revision and result["identity"].get("revision") != revision:
+            raise runner.Pause("Checker revision changed. Review the installed weights.")
+        if len(result["answers"]) != len(batch) or any(type(a) is not bool for a in result["answers"]):
+            raise runner.Pause("Incomplete or invalid checker responses.")
         metrics.update(result)
-        metrics["seconds_per_100_claims"] = round(200 * result["seconds"] / len(pairs()), 2)
+        if inputs is None:
+            metrics["seconds_per_100_claims"] = round(200 * result["seconds"] / len(batch), 2)
         return metrics
     finally:
         try:

@@ -617,3 +617,10 @@ Phase 2C runs synthetic document/claim pairs through one disposable
 at a time. Only the explicit image build downloads weights. Offline workers
 receive no Studio mount, inherit no release authority, and return binary
 support decisions and timing to the private qualification report.
+
+The [Phase 3 shadow review](studio-qualification.md#phase-3-private-shadow-review)
+reads the approved research and saved plastic script through the qualification
+snapshot reader. It passes candidate pairs to offline MiniCheck and a selected
+subset to Granite. Private shadow.json checkpoints, review.html and exported
+human labels stay outside Studio. No Studio approval or verification records
+are created or updated.
