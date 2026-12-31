@@ -13,6 +13,7 @@ import tempfile
 from app import editorial_verification as review
 from app.editorial_integrity import inventory, integrity_findings
 from scripts import qualification_context as context
+from scripts import qualification_claims as claims, qualification_reconstruct as draft
 from app.editorial_workflow import fingerprint
 from scripts import qualification_checkers as checks, qualification_docker as docker
 from scripts import studio_benchmark as runner, studio_qualify as cli
@@ -28,20 +29,22 @@ def terms(text):
             and t not in STOP}
 
 
-def extract(case, contextual=False):
+def extract(case, contextual=False, combined=False):
+    if combined:
+        return claims.combine(extract(case), extract(case, True))
     passages = review.script_passages(case["script"])
-    claims = review.claim_passages(passages)
+    passages_to_check = review.claim_passages(passages)
     evidence = review.evidence_passages(case["research"])
     if contextual:
         rows = [dict(id=pid, field=c["field"], text=c["text"],
-                     context=passages[c.get("parent", pid)]["text"]) for pid, c in claims.items()]
+                     context=passages[c.get("parent", pid)]["text"]) for pid, c in passages_to_check.items()]
         context.retrieve(rows, evidence)
         return rows
-    leads = review.evidence_matches(claims, evidence)
+    leads = review.evidence_matches(passages_to_check, evidence)
     index = {eid: terms(e["text"]) for eid, e in evidence.items()}
     counts = Counter(t for tokens in index.values() for t in tokens)
     rows = []
-    for pid, claim in claims.items():
+    for pid, claim in passages_to_check.items():
         tokens = terms(claim["text"])
         def weight(eid):
             overlap = tokens & index[eid]
@@ -63,11 +66,12 @@ def extract(case, contextual=False):
 
 
 def select(rows, digest):
-    eligible = [r for r in rows if r["refs"]]
+    eligible = [r for r in rows if claims.eligible(r)]
     flags = [r for r in eligible if not r["mini"]]
     passes = sorted((r for r in eligible if r["mini"]),
                     key=lambda r: fingerprint([digest, r["id"]]))
-    return flags + passes[:math.ceil(len(passes)/10)]
+    audit = passes[:math.ceil(len(passes)/10)]
+    return flags + audit + [r for r in passes[len(audit):] if claims.risks(r)]
 
 
 def load(args):
@@ -91,9 +95,10 @@ def evaluate(folder, state, check):
     rows = state["rows"]
     for name in ("mini", "guardian"):
         targets = rows if name == "mini" else select(rows, state["identity"]["digest"])
-        pending = [r for r in targets if r["refs"] and name not in r]
-        for start in range(0, len(pending), 64):
-            chunk = pending[start:start+64]
+        pending = [r for r in targets if claims.eligible(r) and name not in r]
+        size = 32 if state["identity"].get("combined") else 64
+        for start in range(0, len(pending), size):
+            chunk = pending[start:start+size]
             check()
             print(f"{name} checking {len(chunk)} clauses, {len(pending)-start} remaining", flush=True)
             pairs = [(ref["text"], row.get("query", row["text"])) for row in chunk for ref in row["refs"]]
@@ -119,12 +124,16 @@ def summary(state):
 
 def main(argv):
     parser = argparse.ArgumentParser(prog="studio-qualify shadow", description=__doc__)
-    parser.add_argument("--contextual", action="store_true", help="Run the separate Phase 3B retrieval experiment")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--combined", action="store_true", help="Audit revision 4 with both evidence methods")
+    mode.add_argument("--reconstruct", action="store_true", help="Build and audit a separate private 25-minute candidate")
+    mode.add_argument("--contextual", action="store_true", help="Run the separate Phase 3B retrieval experiment")
     parser.add_argument("--live", action="store_true", help="Run isolated GPU checkers on private pairs")
     parser.add_argument("--sudo-docker", action="store_true")
     parser.add_argument("--resume", type=Path)
     parser.set_defaults(episode=cli.PLASTIC, data_dir=None, case=None)
     args = parser.parse_args(argv)
+    combined = args.combined or args.reconstruct
     docker.USE_SUDO = args.sudo_docker
     root = cli.STATE
     root.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -138,23 +147,27 @@ def main(argv):
     try:
         case, diag = load(args)
         identity = dict(commit=cli.git("rev-parse", "HEAD"), models=REVISIONS, contextual=args.contextual,
+                        combined=combined, reconstruct=args.reconstruct,
                         **{k: case[k] for k in ("episode", "revision", "version", "digest", "research_digest")})
         print(f"Plastic revision 4 | verification {case['status']} | {diag['words']} words | "
               f"mechanical blockers {diag['mechanical_blockers']}", flush=True)
-        rows = extract(case, args.contextual)
-        if args.contextual:
+        rows = extract(case, args.contextual, combined)
+        if args.reconstruct:
+            plan = draft.outline(case["research"])
+            print("Private candidate outline", [(p["title"], len(p["refs"])) for p in plan])
+        if args.contextual or combined:
             stats = inventory(review.script_passages(case["script"]))
             issues = integrity_findings(case["script"], review.load_policy())
             print("Integrity", stats, "| preflight blockers", len(issues))
             print("Review routes", dict(Counter(r["route"] for r in rows)))
             if issues:
                 print("Studio verification would stop. Explicit shadow runs are diagnostic only.")
-        if not rows or not any(row["refs"] for row in rows):
+        if not rows or not any(claims.eligible(row) for row in rows):
             raise runner.Pause("No claim/evidence pairs. Review the approved research manually.")
         if not args.live:
             if args.resume:
                 parser.error("Use --live for resume")
-            print(f"Plan only | clauses {len(rows)} | candidate pairs {sum(len(r['refs']) for r in rows)} | "
+            print(f"Plan only | revision 4 | clauses {len(rows)} | candidate pairs {sum(len(r['refs']) for r in rows if claims.eligible(r))} | "
                   f"unmatched {sum(not r['refs'] for r in rows)} | PRODUCTION HOLD")
             return 0
         if args.resume:
@@ -162,12 +175,11 @@ def main(argv):
             if folder.parent != root.resolve() or not folder.name.startswith("shadow-"):
                 parser.error("Use the printed private shadow directory")
             state = json.loads((folder/"shadow.json").read_text())
-            if state["identity"] != identity or state["finished"] or [
-                    {k:v for k,v in r.items() if k not in REVISIONS} for r in state["rows"]] != rows:
+            if state["identity"] != identity or state["finished"]:
                 parser.error("Changed or completed run. Start a fresh shadow check.")
         else:
             folder = Path(tempfile.mkdtemp(prefix="shadow-", dir=root))
-            state = dict(identity=identity, rows=rows, batches=[], finished=False)
+            state = dict(identity=identity, rows=[], batches=[], finished=False)
             save(folder, state)
         print("Private shadow directory", folder, flush=True)
 
@@ -176,9 +188,36 @@ def main(argv):
             if any(current[k] != identity[k] for k in ("episode", "revision", "version", "digest", "research_digest")):
                 raise runner.Pause("Revision or research changed. Start a new shadow run.")
 
+        if args.reconstruct:
+            unchanged()
+            if "candidate" not in state:
+                with draft.generator(state) as write:
+                    draft.compose(case, state, write, unchanged, lambda: save(folder, state))
+            candidate = state["candidate"]
+            if fingerprint(candidate["script"]) != candidate["digest"]:
+                parser.error("Candidate changed. Start a new run.")
+            print("Private candidate", candidate["words"], "words | estimated minutes", candidate["estimated_minutes"])
+            rows = extract(dict(case, script=candidate["script"]), combined=True)
+            if not any(claims.eligible(r) for r in rows):
+                raise runner.Pause("No candidate evidence pairs. Review the draft manually.")
+            text = candidate["script"]["cold_open"] + "\n\n" + candidate["script"]["transcript"]
+            (folder / "candidate.txt").write_text(text, encoding="utf-8")
+        if state["rows"] and [{k:v for k,v in r.items() if k not in REVISIONS} for r in state["rows"]] != rows:
+            parser.error("Changed shadow inputs. Start a fresh run.")
+        if not state["rows"]:
+            state["rows"] = rows
+            save(folder, state)
         evaluate(folder, state, unchanged)
+        if combined:
+            state["assessment"] = claims.aggregate(state["rows"])
+            print("Parent clauses", state["assessment"])
         template = Path(__file__).with_name("shadow_review.html").read_text()
-        display = sorted(state["rows"], key=context.priority) if args.contextual else state["rows"]
+        if args.reconstruct:
+            template = template.replace("Plastic · Revision 4", "Plastic · Private candidate")
+            template = template.replace("plastic-r4-labels", "plastic-candidate-labels")
+        if combined:
+            template = template.replace("Judge each clause", "Detail checks list literal matches only. Inspect attribution, scope and units independently. Judge each clause")
+        display = sorted(state["rows"], key=lambda r: (not claims.risks(r), context.priority(r))) if args.contextual or combined else state["rows"]
         data = json.dumps(display).replace("<", "\\u003c")
         with (folder / "review.html").open("x") as out:
             out.write(template.replace("RUN_DIGEST", fingerprint(display)).replace("/*ROWS*/", data))

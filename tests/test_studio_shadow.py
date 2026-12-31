@@ -109,3 +109,83 @@ def test_prior_context_cannot_supply_evidence_by_itself():
             for i,t in enumerate(["Amber dissolved in water.", "It costs millions.", "It costs millions."])]
     shadow.context.retrieve(rows, {"e1":dict(source="s",text="Amber dissolved in water.")})
     assert not rows[1]["refs"] and rows[2]["duplicate"] == rows[1]["id"]
+
+
+def test_combined_provenance_and_detail_review():
+    c = shadow.claims
+    ref = dict(source="s", id="e1", text="Cost matters.")
+    old = dict(id="p1", text="Cost is the biggest issue and it is 25 percent higher.",
+               refs=[ref], field="transcript", context="Cost", mini=["e1"])
+    new = dict(old, query=old["text"], route="claim candidate",
+               refs=[dict(ref, id="e2", source="other"), dict(ref, id="e3", text="25 years.")])
+    rows = c.combine([old], [new])
+    parent = rows[0]
+    assert len(rows) == 3 and len(parent["refs"]) == 2 and "mini" not in parent
+    assert [x["id"] for x in parent["refs"][0]["provenance"]] == ["e1", "e2"]
+    for row in rows:
+        row["mini"] = ["e1"]
+    assert c.aggregate(rows) == {"detail review": 1}
+    assert "comparison" in c.risks(parent) and len(c.risks(parent)) == 2
+    assert len(shadow.select(rows, "seed")) == 3
+    rows[-1]["mini"] = []
+    assert c.aggregate(rows) == {"flagged": 1}
+    with pytest.raises(ValueError):
+        c.combine([old], [dict(new, text="changed")])
+    assert c.atoms("If cost is important and it is high.") == []
+    assert c.atoms('Jones says “Cost matters here.”') == ["Cost matters here."]
+
+
+def test_private_reconstruction_checkpoint(monkeypatch, tmp_path, capsys):
+    import re
+    from contextlib import nullcontext
+    case = fixture()
+    draft = shadow.draft
+    case["research"] = dict(source_excerpts=[
+        dict(id=str(i), excerpt=words+" growth evidence for this subject.")
+        for i, (_, words, _) in enumerate(draft.OUTLINE)])
+    case["research_digest"] = fingerprint(case["research"])
+    monkeypatch.setattr(cli, "STATE", tmp_path)
+    monkeypatch.setattr(cli, "read_source", lambda _: case)
+    calls = []
+
+    def write(prompt, schema):
+        data = json.loads(prompt.split("INPUT JSON:\n")[1])
+        section = data["section"]
+        if len(calls) == 1 and not getattr(write, "paused", False):
+            write.paused = True
+            raise runner.Pause("test pause")
+        assert "Private lab" not in prompt
+        goal = int(re.search(r"only this (\d+)-word", prompt)[1])
+        i = len(calls)
+        calls.append(section["title"])
+        term = draft.OUTLINE[i][1].split()[0]
+        text = term+" "+" ".join(f"private{i}word{j}" for j in range(goal-1))+"."
+        return dict(text=text, facts=[dict(point=term+f" private{i}word0 evidence", source=section["refs"][0])])
+
+    monkeypatch.setattr(draft, "generator", lambda _: nullcontext(write))
+    monkeypatch.setattr(shadow.checks, "measure", lambda *a, inputs, **kw: dict(answers=[True]*len(inputs)))
+    args = ["--reconstruct"]
+    assert shadow.main(args) == 0 and not calls
+    args.append("--live")
+    assert shadow.main(args) == 2
+    folder, = tmp_path.glob("shadow-*")
+    assert len(json.loads((folder/"shadow.json").read_text())["sections"]) == 1
+    assert shadow.main(args+["--resume", str(folder)]) == 0
+    state = json.loads((folder/"shadow.json").read_text())
+    assert state["finished"] and state["assessment"] and len(calls) == len(draft.OUTLINE)
+    assert "private0word0" in (folder/"candidate.txt").read_text()
+    assert "private0word0" not in capsys.readouterr().out
+    assert fingerprint(case["script"]) == case["digest"]
+
+
+@pytest.mark.parametrize("text,source", [
+    ("Plastic costs 42 dollars today.", "e1"),
+    ("Plastic costs more than ever.", "e3"),
+    ("Plastic [e1] costs more today.", "e1"),
+    ("Unrelated words appear here instead.", "e1"),
+])
+def test_section_rejects_invalid_ledger_or_speech(text, source):
+    with pytest.raises(ValueError):
+        shadow.draft.validate(dict(text=text, facts=[dict(point="Plastic costs more", source=source)]),
+                              dict(title="Scale", refs=["e1"]), [],
+                              {"e1": dict(text="Plastic costs more to make.")}, 5)

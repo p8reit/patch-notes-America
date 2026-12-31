@@ -630,3 +630,10 @@ The 25-minute verification path now runs a deterministic
 before expansion or model review. Structural failures use the existing
 attention outcome. A separate [contextual shadow review](studio-qualification.md#phase-3b-script-integrity-and-contextual-shadow-review)
 can inspect the saved blocked revision privately without changing Studio.
+
+[Phase 3C](studio-qualification.md#phase-3c-evidence-preservation-and-reconstruction)
+combines both retrieval methods for revision 4 or for a separate private
+25-minute candidate. An isolated writer uses approved research and a section
+ledger. Its candidate.txt, checkpoints and evidence review stay in the private
+qualification directory. There is no path from these artifacts to approval,
+rendering or publishing.

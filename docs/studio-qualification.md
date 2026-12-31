@@ -389,3 +389,63 @@ for each review order. Compare matching clause IDs across runs and check the
 actual sources before crediting an apparent improvement. Counts alone cannot
 measure accuracy. No match, commentary and citation-only rows need manual
 inspection. The real episode and human label files stay out of Git.
+
+## Phase 3C evidence preservation and reconstruction
+
+Keep production on hold. In Ubuntu WSL use the existing Phase 2C checker
+installation and local gemma3:12b. Install the commands directly from Git.
+Leave Studio running and wait for idle time. No Studio rebuild is needed.
+
+```bash
+cd ~/repos/patch-notes-v2-clean &&
+test "$(git branch --show-current)" = integration/studio-v2 &&
+git pull --ff-only origin integration/studio-v2 &&
+sudo -v &&
+./studio-qualify diagnose --sudo-docker &&
+./studio-qualify shadow --combined --sudo-docker &&
+./studio-qualify shadow --combined --live --sudo-docker
+```
+
+Check revision 4 first. Record the private directory printed by each run.
+Inspect review.html locally and export labels. Each parent retains the
+baseline and contextual leads with retrieval method and source ID. Identical
+text after whitespace normalization shares a single inference. The first ID
+represents that group. Previous model verdicts are discarded. Child rows
+check selected independent statements or quoted fragments against the same
+evidence. They do not replace the original assertion. Manual and unmatched
+parents require reading. The plan, model totals and label metrics count
+individual rows including children. Parent counts summarize each original
+clause once. Granite checks MiniCheck flags, a deterministic sample of
+provisional positives and additional risky positives. Literal matches can
+miss paraphrases and cannot establish speaker identity, ranking, units or
+context. Review the actual source even when both models agree.
+
+Run the private reconstruction separately during idle time.
+
+```bash
+sudo -v &&
+./studio-qualify shadow --reconstruct --sudo-docker &&
+./studio-qualify shadow --reconstruct --live --sudo-docker
+```
+
+The plan prints evidence counts for 15 section objectives. Its integrity and
+clause totals still describe revision 4. The writer receives approved research
+excerpts and supported statements, the host, section objectives, earlier
+points and a short transition from its own draft. Objectives are questions,
+never evidence. It uses the host cadence for a 25-minute estimate. Check
+shadow.json for sections, factual points and source IDs. These are writer
+claims requiring independent review. The combined check retrieves its own
+leads. Inspect candidate.txt alongside review.html and the approved dossier.
+Read the entire script for repetition, transitions, a single appropriate
+closing, unsupported implications and omissions. Compare errors by topic
+and source across drafts because passage IDs change. Keep label files
+separate. Do not import, approve, render or publish from this workflow.
+
+If interrupted, refresh sudo and repeat the same live command with
+`--resume "$HOME/.local/state/patch-notes-qualification/shadow-XXXXXXXX"`
+using the actual printed folder. Keep the same Git commit, input revision,
+research and models. Completed batches and accepted sections are retained.
+For validation failures inspect rejections or rejected_assembly privately.
+If the evidence is insufficient, stop for editorial review. Do not add filler
+or repeatedly restart a rejected section. Only share aggregate console output.
+No measured audio duration or release authorization is produced here.

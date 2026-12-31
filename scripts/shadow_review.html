@@ -48,12 +48,17 @@ function compare(k){
 function draw(){
  const r=rows[index];
  get("position").textContent=(index+1)+" / "+rows.length;
- get("id").textContent=[r.id,r.field,r.route,r.duplicate&&r.duplicate!==r.id?"Repeated from "+r.duplicate:""].filter(Boolean).join(" · ");
+ get("id").textContent=[r.id,r.parent_id&&"Part of "+r.parent_id,r.field,r.route,r.duplicate&&r.duplicate!==r.id?"Repeated from "+r.duplicate:""].filter(Boolean).join(" · ");
  get("claim").textContent=r.text;get("context").textContent=[r.previous,r.context].filter(Boolean).join(" ");
  get("refs").replaceChildren();
- for(const ref of r.refs){
-  const box=el("section","");box.append(el("b",ref.id+" · "+ref.source),el("p",ref.text));get("refs").append(box);
+ for(const c of r.checks||[]){
+  const matches=c.matches.join(", ")||"check manually";
+  get("refs").append(el("p",c.kind+" · "+c.span+" — "+matches));
  }
+ for(const ref of r.refs){
+  const box=el("section","");box.append(el("b",ref.provenance?ref.provenance.map(p=>p.method+" "+p.id+" · "+p.source).join(" / "):ref.id+" · "+ref.source),el("p",ref.text));get("refs").append(box);
+ }
+ if(r.manual)get("refs").append(el("p","Manual only. Any leads shown are unverified."));
  if(!r.refs.length)get("refs").append(el("p",["citation only","possible commentary"].includes(r.route)?"Set aside for human review.":"No evidence match. Review manually."));
  get("label").value=labels[index];
  get("result").textContent=labels[index]?"MiniCheck — "+verdict(r,"mini")+" · Granite — "+verdict(r,"guardian"):"Choose a verdict to reveal checker results.";
