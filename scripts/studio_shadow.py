@@ -124,19 +124,21 @@ def summary(state):
 
 LEGACY_WRITER = "4c258106162940c9fd715e0cce569c716313c9ed"
 LENGTH_WRITER = "ba8f149287259bdc7580f248ea13ea957eccf1ba"
+FACT_WRITER = "d1572214d7dce9a2aa70e79b43b5c24fcf429352"
 
 
-def carry_cold_open(state, identity):
-    """Only carry the old writer's single accepted section into a new private run."""
+def carry_sections(state, identity):
+    """Copy only the supported accepted prefix for revalidation in a new run."""
     source = state["identity"]["commit"]
-    if (not identity["reconstruct"] or source not in (LEGACY_WRITER, LENGTH_WRITER)
+    titles = [s["title"] for s in state.get("sections", [])]
+    expected = ["Cold open", "Opening"] if source == FACT_WRITER else ["Cold open"]
+    if (not identity["reconstruct"] or source not in (LEGACY_WRITER, LENGTH_WRITER, FACT_WRITER)
             or state["identity"] != dict(identity, commit=source)
             or state["finished"] or state["rows"] or state["batches"] or "candidate" in state
-            or "writer" not in state or len(state.get("sections", [])) != 1
-            or state["sections"][0]["title"] != "Cold open"):
+            or "writer" not in state or titles != expected):
         raise runner.Pause("Changed or completed run. Start a fresh shadow check.")
     return dict(identity=identity, rows=[], batches=[], finished=False, writer=state["writer"],
-                sections=state["sections"], cold_open_commit=source)
+                sections=state["sections"], sections_commit=source)
 
 
 def main(argv):
@@ -193,10 +195,10 @@ def main(argv):
                 parser.error("Use the printed private shadow directory")
             state = json.loads((folder/"shadow.json").read_text())
             if state["identity"] != identity and args.reconstruct:
-                state = carry_cold_open(state, identity)
+                state = carry_sections(state, identity)
                 folder = Path(tempfile.mkdtemp(prefix="shadow-", dir=root))
                 save(folder, state)
-                print("Copied cold open for revalidation. Original checkpoint preserved.")
+                print("Copied accepted sections for revalidation. Original checkpoint preserved.")
             elif state["identity"] != identity or state["finished"]:
                 parser.error("Changed or completed run. Start a fresh shadow check.")
         else:

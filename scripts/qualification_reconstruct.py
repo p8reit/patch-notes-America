@@ -104,20 +104,40 @@ class DuplicateFact(ValueError):
             super().__init__(f"Fact {number} repeats another fact in this section. State and list the point only once.")
 
 
+def format_issues(text, facts):
+    """Report every formatting problem without printing the private narration."""
+    problems = []
+    if not isinstance(facts, list):
+        problems.append("Return facts as an array.")
+    elif not 1 <= len(facts) <= 10:
+        problems.append(f"Got {len(facts)} facts. Use 1 to 10. Narrow the script to the claims you can cite.")
+    if not isinstance(text, str):
+        return problems + ["Return text as a string."]
+    for pattern, instruction in (
+        (r"\be\d+\b|\b[a-f0-9]{24}\b", "Move source IDs to facts.source only"),
+        (r"[\[\]]", "Remove bracketed citations"),
+        (r"^#|\*\*", "Remove Markdown headings and emphasis"),
+        (QUOTE.pattern, "Paraphrase quoted speech with attribution and no quotation marks"),
+    ):
+        match = re.search(pattern, text, re.M)
+        if match:
+            problems.append(f"{instruction} near character {match.start()+1}.")
+    return problems
+
+
 def validate(result, current, sections, evidence, goal):
     if not isinstance(result, dict) or set(result) != {"text", "facts"}:
         raise ValueError("Return text and facts only")
     text, facts = result["text"], result["facts"]
-    if not isinstance(text, str) or not isinstance(facts, list) or not 1 <= len(facts) <= 10:
-        raise ValueError("Supply narration and one to ten sourced facts")
+    issues = format_issues(text, facts)
+    if issues:
+        raise ValueError(" ".join(issues))
     text = text.strip()
     count = len(text.split())
     low, high = word_range(goal)
     if not low <= count <= high:
         direction = "add" if count < low else "cut"
         raise ValueError(f"Got {count} words, need {low}–{high}. Rewrite to {direction} about {abs(goal-count)} words using only the supplied evidence.")
-    if re.search(r"\[|\]|\be\d+\b|^#|\*\*|\b[a-f0-9]{24}\b", text, re.M) or QUOTE.search(text):
-        raise ValueError("Use plain speech without identifiers, quotations or markup")
     if OPEN.search(text) and current["title"] != "Opening":
         raise ValueError("No new introduction")
     if CLOSE.search(text) and current["title"] != "Closing":
@@ -174,11 +194,12 @@ def compose(case, state, write, check, checkpoint):
         fact = dict(type="object", additionalProperties=False, required=["point","source"],
                     properties=dict(point=dict(type="string"), source=dict(type="string", enum=section["refs"])))
         schema = dict(type="object", additionalProperties=False, required=["text","facts"],
-                      properties=dict(text=dict(type="string"), facts=dict(type="array", items=fact)))
+                      properties=dict(text=dict(type="string"), facts=dict(type="array", maxItems=10, items=fact)))
         data = dict(host=script["host"], outline=[p["title"] for p in plan], section=section,
-                    evidence={k:evidence[k] for k in section["refs"]},
+                    evidence={k: evidence[k]["text"] for k in section["refs"]},
                     covered=[f["point"][:150] for s in sections for f in s["facts"]],
                     previous=sections[-1]["text"][-500:] if sections else "")
+        reminders = set()
         error = ""
         for attempt in range(3):
             print(f"Private draft {i+1}/{len(plan)} · {section['title']} · target {goal}", flush=True)
@@ -193,8 +214,10 @@ def compose(case, state, write, check, checkpoint):
                       "only in facts.source. No quotation marks, brackets or Markdown in narration. "
                       "Use revision_text only as a draft to correct and conflicting_point only to identify "
                       "the repetition. Neither is evidence. If evidence runs out "
-                      "return empty text and facts. Return text and a facts ledger with a short point "
-                      "and its exact source ID per entry. " + error + "\nINPUT JSON:\n" + json.dumps(data))
+                      "return empty text and facts. Otherwise use 1 to 10 distinct sourced claims. "
+                      "Give each a short point and its exact source ID. If necessary narrow the narration "
+                      "so every claim is covered. Keep all earlier corrections in effect. "
+                      + " ".join(sorted(reminders)) + " " + error + "\nINPUT JSON:\n" + json.dumps(data))
             result = None
             try:
                 result = write(prompt, schema)
@@ -203,7 +226,7 @@ def compose(case, state, write, check, checkpoint):
                 accepted = validate(result, section, sections, evidence, goal)
                 break
             except ValueError as exc:
-                message = str(exc)[:120] if type(exc) in (ValueError, DuplicateFact) else "Invalid or incomplete JSON"
+                message = str(exc)[:500] if type(exc) in (ValueError, DuplicateFact) else "Invalid or incomplete JSON"
                 data.pop("revision_text", None)
                 data.pop("conflicting_point", None)
                 if isinstance(exc, DuplicateFact):
@@ -212,7 +235,14 @@ def compose(case, state, write, check, checkpoint):
                         and 0 < len(result["text"]) <= 6000):
                     data["revision_text"] = result["text"]
                     message += " Revise revision_text in full. It is not evidence."
-                error = "Previous result rejected. " + message
+                # Retain format rules, never stale positions or conflicting length instructions.
+                if isinstance(result, dict):
+                    for issue in format_issues(result.get("text"), result.get("facts")):
+                        if issue.startswith("Got "):
+                            reminders.add("Keep the ledger within 1 to 10 facts.")
+                        else:
+                            reminders.add(issue.split(" near character")[0].rstrip(".") + ".")
+                error = f"Attempt {attempt+1} rejected. " + message
                 state.setdefault("rejections", []).append(dict(section=i+1, reason=message))
                 checkpoint()
                 print(error, flush=True)

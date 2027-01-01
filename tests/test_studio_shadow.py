@@ -135,7 +135,7 @@ def test_combined_provenance_and_detail_review():
     assert c.atoms('Jones says “Cost matters here.”') == ["Cost matters here."]
 
 
-@pytest.mark.parametrize("legacy", [None, shadow.LEGACY_WRITER, shadow.LENGTH_WRITER])
+@pytest.mark.parametrize("legacy", [None, shadow.LEGACY_WRITER, shadow.LENGTH_WRITER, shadow.FACT_WRITER])
 def test_private_reconstruction_checkpoint(monkeypatch, tmp_path, capsys, legacy):
     import re
     from contextlib import nullcontext
@@ -148,11 +148,12 @@ def test_private_reconstruction_checkpoint(monkeypatch, tmp_path, capsys, legacy
     monkeypatch.setattr(cli, "STATE", tmp_path)
     monkeypatch.setattr(cli, "read_source", lambda _: case)
     calls = []
+    pause_at = 2 if legacy == shadow.FACT_WRITER else 1
 
     def write(prompt, schema):
         data = json.loads(prompt.split("INPUT JSON:\n")[1])
         section = data["section"]
-        if len(calls) == 1 and not getattr(write, "paused", False):
+        if len(calls) == pause_at and not getattr(write, "paused", False):
             write.paused = True
             raise runner.Pause("test pause")
         assert "Private lab" not in prompt
@@ -174,6 +175,17 @@ def test_private_reconstruction_checkpoint(monkeypatch, tmp_path, capsys, legacy
         else:
             assert "conflicting_point" not in data
         i = len(calls)
+        assert schema["properties"]["facts"]["maxItems"] == 10
+        assert all(isinstance(v, str) for v in data["evidence"].values())
+        if section["title"] == "History":
+            if not getattr(write, "quote", False):
+                write.quote = True
+                return dict(text="“sample quote”", facts=[{}])
+            assert "Paraphrase quoted speech" in prompt
+            if not getattr(write, "overflow", False):
+                write.overflow = True
+                return dict(text="another draft", facts=[{}]*11)
+            assert "Got 11 facts" in prompt and "near character" not in prompt
         calls.append(section["title"])
         term = draft.OUTLINE[i][1].split()[0]
         text = term+" "+" ".join(f"private{i}word{j}" for j in range(goal-1))+"."
@@ -186,7 +198,7 @@ def test_private_reconstruction_checkpoint(monkeypatch, tmp_path, capsys, legacy
     args.append("--live")
     assert shadow.main(args) == 2
     folder, = tmp_path.glob("shadow-*")
-    assert len(json.loads((folder/"shadow.json").read_text())["sections"]) == 1
+    assert len(json.loads((folder/"shadow.json").read_text())["sections"]) == pause_at
     if legacy:
         previous = json.loads((folder/"shadow.json").read_text())
         previous["identity"]["commit"] = legacy
@@ -227,7 +239,7 @@ def test_cold_open_transfer_requires_same_inputs_and_no_other_work():
     for changed in [dict(finished=True), dict(rows=[{}]), dict(candidate={}),
                     dict(sections=old["sections"]*2), dict(identity=dict(old["identity"], research_digest="old"))]:
         with pytest.raises(runner.Pause):
-            shadow.carry_cold_open(dict(old, **changed), identity)
+            shadow.carry_sections(dict(old, **changed), identity)
 
 
 def test_long_opening_reports_actual_length_and_direction():
@@ -243,3 +255,11 @@ def test_duplicate_within_section_is_distinct_from_prior_section():
                               dict(title="Water", refs=["e1"]), [],
                               {"e1": dict(text="Plastic absorbs water.")}, 5)
     assert "water" not in str(error.value)
+
+
+def test_all_format_errors_are_reported_without_content():
+    issues = shadow.draft.format_issues('**Private** [e123] “secret”', [])
+    assert len(issues) == 5
+    assert "Got 0 facts" in issues[0]
+    assert all("near character" in issue for issue in issues[1:])
+    assert not any(word in str(issues) for word in ("Private", "secret", "e123"))

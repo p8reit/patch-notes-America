@@ -450,7 +450,7 @@ If the evidence is insufficient, stop for editorial review. Do not add filler
 or repeatedly restart a rejected section. Only share aggregate console output.
 No measured audio duration or release authorization is produced here.
 
-### Recover a paused opening from 4c25810 or ba8f149
+### Recover a paused opening or history section
 
 The writer reserves about one minute each for the opening, coating section
 and closing. Body sections share the remaining time. Length retries show
@@ -464,9 +464,21 @@ without including the point. Rewritten sections undergo all checks again. The li
 remains three attempts per section per invocation. The duration, integrity
 and evidence checks still apply to the assembled candidate.
 
-One exception to the same-commit resume rule applies to an unfinished
-reconstruction from either listed commit with only the cold open accepted and no checker
-work or candidate. Use the original printed directory in Ubuntu WSL.
+The response schema caps the ledger at ten facts. When formatting fails,
+the retry reports the type and character position of each detected
+artifact category and any invalid ledger count. It keeps earlier format
+rules in the current section without carrying over stale character positions.
+The writer sees evidence text keyed by short IDs. The original research
+retains source metadata for the independent review.
+
+Cross-version recovery requires an unfinished reconstruction without a
+candidate or checker work. The supported accepted sections depend on the
+commit that wrote the checkpoint.
+
+- 4c25810 and ba8f149 require only the cold open.
+- d157221 requires the cold open and opening, in that order.
+
+Use the printed directory from the paused run in Ubuntu WSL.
 
 ```bash
 cd ~/repos/patch-notes-v2-clean &&
@@ -477,8 +489,8 @@ sudo -v &&
   --resume "$HOME/.local/state/patch-notes-qualification/shadow-XXXXXXXX"
 ```
 
-The command copies the cold open and writer identity into a new private
+The command copies the accepted sections and writer identity into a new private
 directory. It requires matching episode, revision, version, script and
 research digests, checker revisions and writer identity. It revalidates
-the cold open before requesting the opening. The original directory
+each saved section before requesting the next one. The original directory
 stays intact. Use the new printed path for any later same-version resume.
