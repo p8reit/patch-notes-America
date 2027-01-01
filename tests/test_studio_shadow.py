@@ -135,7 +135,7 @@ def test_combined_provenance_and_detail_review():
     assert c.atoms('Jones says “Cost matters here.”') == ["Cost matters here."]
 
 
-@pytest.mark.parametrize("legacy", [False, True])
+@pytest.mark.parametrize("legacy", [None, shadow.LEGACY_WRITER, shadow.LENGTH_WRITER])
 def test_private_reconstruction_checkpoint(monkeypatch, tmp_path, capsys, legacy):
     import re
     from contextlib import nullcontext
@@ -162,8 +162,17 @@ def test_private_reconstruction_checkpoint(monkeypatch, tmp_path, capsys, legacy
             if not getattr(write, "short", False):
                 write.short = True
                 return dict(text="private " * 100, facts=[{}])
-            assert "Got 100 words" in prompt and "add about 108" in prompt
-            assert data["revision_text"].split() == ["private"] * 100
+            if not getattr(write, "duplicate", False):
+                assert "Got 100 words" in prompt and "add about 108" in prompt
+                assert data["revision_text"].split() == ["private"] * 100
+                write.duplicate = True
+                return dict(text="recycling " + " ".join(f"unique{j}word" for j in range(goal-1)),
+                            facts=[dict(point=data["covered"][0], source=section["refs"][0])])
+            assert "Fact 1 repeats covered point 1" in prompt
+            assert data["conflicting_point"] == data["covered"][0]
+            assert data["revision_text"].startswith("recycling unique")
+        else:
+            assert "conflicting_point" not in data
         i = len(calls)
         calls.append(section["title"])
         term = draft.OUTLINE[i][1].split()[0]
@@ -180,7 +189,7 @@ def test_private_reconstruction_checkpoint(monkeypatch, tmp_path, capsys, legacy
     assert len(json.loads((folder/"shadow.json").read_text())["sections"]) == 1
     if legacy:
         previous = json.loads((folder/"shadow.json").read_text())
-        previous["identity"]["commit"] = shadow.LEGACY_WRITER
+        previous["identity"]["commit"] = legacy
         monkeypatch.setattr(cli, "git", lambda *args: "new-version")
         previous["writer"] = {"model": "fixture"}
         shadow.save(folder, previous)
@@ -190,6 +199,7 @@ def test_private_reconstruction_checkpoint(monkeypatch, tmp_path, capsys, legacy
         assert (folder/"shadow.json").read_bytes() == original
         folder, = set(tmp_path.glob("shadow-*")) - {folder}
     state = json.loads((folder/"shadow.json").read_text())
+    assert "private0word0" not in json.dumps(state["rejections"])
     assert state["candidate"]["words"] == 5200
     assert state["finished"] and state["assessment"] and len(calls) == len(draft.OUTLINE)
     assert "private0word0" in (folder/"candidate.txt").read_text()
@@ -223,3 +233,13 @@ def test_cold_open_transfer_requires_same_inputs_and_no_other_work():
 def test_long_opening_reports_actual_length_and_direction():
     with pytest.raises(ValueError, match="Got 300 words.*cut about 92"):
         shadow.draft.validate(dict(text="word " * 300, facts=[{}]), {}, [], {}, 208)
+
+
+def test_duplicate_within_section_is_distinct_from_prior_section():
+    fact = dict(point="Plastic absorbs water", source="e1")
+    with pytest.raises(shadow.draft.DuplicateFact, match="Fact 2 repeats another fact") as error:
+        shadow.draft.validate(dict(text="Plastic absorbs water in humidity.",
+                                   facts=[fact, dict(fact, point="PLASTIC  absorbs water")]),
+                              dict(title="Water", refs=["e1"]), [],
+                              {"e1": dict(text="Plastic absorbs water.")}, 5)
+    assert "water" not in str(error.value)

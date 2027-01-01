@@ -450,17 +450,22 @@ If the evidence is insufficient, stop for editorial review. Do not add filler
 or repeatedly restart a rejected section. Only share aggregate console output.
 No measured audio duration or release authorization is produced here.
 
-### Recover a paused opening from 4c25810
+### Recover a paused opening from 4c25810 or ba8f149
 
 The writer reserves about one minute each for the opening, coating section
 and closing. Body sections share the remaining time. Length retries show
 the measured word count and requested range. Short or long drafts up to
-6,000 characters are supplied for revision as untrusted text. The limit
+6,000 characters are supplied for revision as untrusted text. The same
+limit applies when correcting other validation errors. For a duplicate
+fact, the local writer receives the conflicting point and a direction to
+remove a previously covered claim or keep a single occurrence within the
+current section. Console messages and rejection logs identify positions
+without including the point. Rewritten sections undergo all checks again. The limit
 remains three attempts per section per invocation. The duration, integrity
 and evidence checks still apply to the assembled candidate.
 
 One exception to the same-commit resume rule applies to an unfinished
-4c25810 reconstruction with only the cold open accepted and no checker
+reconstruction from either listed commit with only the cold open accepted and no checker
 work or candidate. Use the original printed directory in Ubuntu WSL.
 
 ```bash
