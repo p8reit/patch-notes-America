@@ -135,7 +135,8 @@ def test_combined_provenance_and_detail_review():
     assert c.atoms('Jones says “Cost matters here.”') == ["Cost matters here."]
 
 
-def test_private_reconstruction_checkpoint(monkeypatch, tmp_path, capsys):
+@pytest.mark.parametrize("legacy", [False, True])
+def test_private_reconstruction_checkpoint(monkeypatch, tmp_path, capsys, legacy):
     import re
     from contextlib import nullcontext
     case = fixture()
@@ -156,6 +157,13 @@ def test_private_reconstruction_checkpoint(monkeypatch, tmp_path, capsys):
             raise runner.Pause("test pause")
         assert "Private lab" not in prompt
         goal = int(re.search(r"only this (\d+)-word", prompt)[1])
+        if section["title"] == "Opening":
+            assert goal == 208
+            if not getattr(write, "short", False):
+                write.short = True
+                return dict(text="private " * 100, facts=[{}])
+            assert "Got 100 words" in prompt and "add about 108" in prompt
+            assert data["revision_text"].split() == ["private"] * 100
         i = len(calls)
         calls.append(section["title"])
         term = draft.OUTLINE[i][1].split()[0]
@@ -170,8 +178,19 @@ def test_private_reconstruction_checkpoint(monkeypatch, tmp_path, capsys):
     assert shadow.main(args) == 2
     folder, = tmp_path.glob("shadow-*")
     assert len(json.loads((folder/"shadow.json").read_text())["sections"]) == 1
+    if legacy:
+        previous = json.loads((folder/"shadow.json").read_text())
+        previous["identity"]["commit"] = shadow.LEGACY_WRITER
+        monkeypatch.setattr(cli, "git", lambda *args: "new-version")
+        previous["writer"] = {"model": "fixture"}
+        shadow.save(folder, previous)
+        original = (folder/"shadow.json").read_bytes()
     assert shadow.main(args+["--resume", str(folder)]) == 0
+    if legacy:
+        assert (folder/"shadow.json").read_bytes() == original
+        folder, = set(tmp_path.glob("shadow-*")) - {folder}
     state = json.loads((folder/"shadow.json").read_text())
+    assert state["candidate"]["words"] == 5200
     assert state["finished"] and state["assessment"] and len(calls) == len(draft.OUTLINE)
     assert "private0word0" in (folder/"candidate.txt").read_text()
     assert "private0word0" not in capsys.readouterr().out
@@ -189,3 +208,18 @@ def test_section_rejects_invalid_ledger_or_speech(text, source):
         shadow.draft.validate(dict(text=text, facts=[dict(point="Plastic costs more", source=source)]),
                               dict(title="Scale", refs=["e1"]), [],
                               {"e1": dict(text="Plastic costs more to make.")}, 5)
+
+
+def test_cold_open_transfer_requires_same_inputs_and_no_other_work():
+    identity = dict(reconstruct=True, commit="new", research_digest="current")
+    old = dict(identity=dict(identity, commit=shadow.LEGACY_WRITER), finished=False,
+               sections=[dict(title="Cold open")], writer={}, rows=[], batches=[])
+    for changed in [dict(finished=True), dict(rows=[{}]), dict(candidate={}),
+                    dict(sections=old["sections"]*2), dict(identity=dict(old["identity"], research_digest="old"))]:
+        with pytest.raises(runner.Pause):
+            shadow.carry_cold_open(dict(old, **changed), identity)
+
+
+def test_long_opening_reports_actual_length_and_direction():
+    with pytest.raises(ValueError, match="Got 300 words.*cut about 92"):
+        shadow.draft.validate(dict(text="word " * 300, facts=[{}]), {}, [], {}, 208)

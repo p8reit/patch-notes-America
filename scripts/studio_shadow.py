@@ -122,6 +122,20 @@ def summary(state):
             f"source disagreements {sum(bool(r['mini'] and r['guardian']) and not set(r['mini']).intersection(r['guardian']) for r in audited)}")
 
 
+LEGACY_WRITER = "4c258106162940c9fd715e0cce569c716313c9ed"
+
+
+def carry_cold_open(state, identity):
+    """Only carry the old writer's single accepted section into a new private run."""
+    if (not identity["reconstruct"] or state["identity"] != dict(identity, commit=LEGACY_WRITER)
+            or state["finished"] or state["rows"] or state["batches"] or "candidate" in state
+            or "writer" not in state or len(state.get("sections", [])) != 1
+            or state["sections"][0]["title"] != "Cold open"):
+        raise runner.Pause("Changed or completed run. Start a fresh shadow check.")
+    return dict(identity=identity, rows=[], batches=[], finished=False, writer=state["writer"],
+                sections=state["sections"], cold_open_commit=LEGACY_WRITER)
+
+
 def main(argv):
     parser = argparse.ArgumentParser(prog="studio-qualify shadow", description=__doc__)
     mode = parser.add_mutually_exclusive_group()
@@ -175,7 +189,12 @@ def main(argv):
             if folder.parent != root.resolve() or not folder.name.startswith("shadow-"):
                 parser.error("Use the printed private shadow directory")
             state = json.loads((folder/"shadow.json").read_text())
-            if state["identity"] != identity or state["finished"]:
+            if state["identity"] != identity and args.reconstruct:
+                state = carry_cold_open(state, identity)
+                folder = Path(tempfile.mkdtemp(prefix="shadow-", dir=root))
+                save(folder, state)
+                print("Copied cold open for revalidation. Original checkpoint preserved.")
+            elif state["identity"] != identity or state["finished"]:
                 parser.error("Changed or completed run. Start a fresh shadow check.")
         else:
             folder = Path(tempfile.mkdtemp(prefix="shadow-", dir=root))

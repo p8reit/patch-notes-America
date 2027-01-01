@@ -449,3 +449,31 @@ For validation failures inspect rejections or rejected_assembly privately.
 If the evidence is insufficient, stop for editorial review. Do not add filler
 or repeatedly restart a rejected section. Only share aggregate console output.
 No measured audio duration or release authorization is produced here.
+
+### Recover a paused opening from 4c25810
+
+The writer reserves about one minute each for the opening, coating section
+and closing. Body sections share the remaining time. Length retries show
+the measured word count and requested range. Short or long drafts up to
+6,000 characters are supplied for revision as untrusted text. The limit
+remains three attempts per section per invocation. The duration, integrity
+and evidence checks still apply to the assembled candidate.
+
+One exception to the same-commit resume rule applies to an unfinished
+4c25810 reconstruction with only the cold open accepted and no checker
+work or candidate. Use the original printed directory in Ubuntu WSL.
+
+```bash
+cd ~/repos/patch-notes-v2-clean &&
+test "$(git branch --show-current)" = integration/studio-v2 &&
+git pull --ff-only origin integration/studio-v2 &&
+sudo -v &&
+./studio-qualify shadow --reconstruct --live --sudo-docker \
+  --resume "$HOME/.local/state/patch-notes-qualification/shadow-XXXXXXXX"
+```
+
+The command copies the cold open and writer identity into a new private
+directory. It requires matching episode, revision, version, script and
+research digests, checker revisions and writer identity. It revalidates
+the cold open before requesting the opening. The original directory
+stays intact. Use the new printed path for any later same-version resume.
