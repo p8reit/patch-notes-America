@@ -125,14 +125,15 @@ def summary(state):
 LEGACY_WRITER = "4c258106162940c9fd715e0cce569c716313c9ed"
 LENGTH_WRITER = "ba8f149287259bdc7580f248ea13ea957eccf1ba"
 FACT_WRITER = "d1572214d7dce9a2aa70e79b43b5c24fcf429352"
+FORMAT_WRITER = "ee5eb5a00c21f1ac8f6d7d6b012cc6c611e2c0de"
 
 
 def carry_sections(state, identity):
     """Copy only the supported accepted prefix for revalidation in a new run."""
     source = state["identity"]["commit"]
     titles = [s["title"] for s in state.get("sections", [])]
-    expected = ["Cold open", "Opening"] if source == FACT_WRITER else ["Cold open"]
-    if (not identity["reconstruct"] or source not in (LEGACY_WRITER, LENGTH_WRITER, FACT_WRITER)
+    expected = ["Cold open", "Opening"] if source in (FACT_WRITER, FORMAT_WRITER) else ["Cold open"]
+    if (not identity["reconstruct"] or source not in (LEGACY_WRITER, LENGTH_WRITER, FACT_WRITER, FORMAT_WRITER)
             or state["identity"] != dict(identity, commit=source)
             or state["finished"] or state["rows"] or state["batches"] or "candidate" in state
             or "writer" not in state or titles != expected):

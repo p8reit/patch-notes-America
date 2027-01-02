@@ -170,6 +170,37 @@ def validate(result, current, sections, evidence, goal):
     return dict(title=current["title"], text=text, facts=facts)
 
 
+# Only standalone, short request-local citations. Never remove generic brackets.
+CITATION = re.compile(r"(?<![\w\[\\])\[(e[1-9][0-9]*(?:[ \t]*,[ \t]*e[1-9][0-9]*)*)\](?=$|[\s.,;:!?])")
+
+
+def prepare_section(result, current, sections, evidence, goal):
+    """Keep citation provenance outside narration and validate the complete spoken result."""
+    if not (isinstance(result, dict) and isinstance(result.get("text"), str)
+            and isinstance(result.get("facts"), list)):
+        return validate(result, current, sections, evidence, goal)
+    text = result["text"]
+    citations = []
+    ledger = {f["source"] for f in result["facts"]
+              if isinstance(f, dict) and isinstance(f.get("source"), str)}
+
+    def separate(match):
+        ids = [token.strip() for token in match[1].split(",")]
+        if not all(key in ledger and key in current["refs"] and key in evidence for key in ids):
+            return match[0]
+        citations.append(dict(offset=match.start(), sources=ids))
+        return ""
+
+    spoken = CITATION.sub(separate, text)
+    if not citations:
+        return validate(result, current, sections, evidence, goal)
+    spoken = re.sub(r"[ \t]+(?=[.,;:!?])", "", spoken)
+    spoken = re.sub(r"[ \t]{2,}", " ", spoken)
+    accepted = validate(dict(result, text=spoken), current, sections, evidence, goal)
+    accepted.update(original_text=text, citations=citations)
+    return accepted
+
+
 def compose(case, state, write, check, checkpoint):
     policy = review.load_policy()
     script = dict(host=case["script"]["host"], target_minutes=25, format="hotfix",
@@ -182,8 +213,8 @@ def compose(case, state, write, check, checkpoint):
         raise runner.Pause("The approved research leaves a section without evidence. Review the plan.")
     for i, saved in enumerate(sections):
         goal = section_goal(plan, sections[:i], rate)
-        if saved != validate(dict(text=saved["text"], facts=saved["facts"]), plan[i],
-                             sections[:i], evidence, goal):
+        raw = dict(text=saved.get("original_text", saved["text"]), facts=saved["facts"])
+        if saved != prepare_section(raw, plan[i], sections[:i], evidence, goal):
             raise runner.Pause("Invalid section checkpoint. Start a fresh run.")
     for i in range(len(sections), len(plan)):
         section = plan[i]
@@ -223,7 +254,9 @@ def compose(case, state, write, check, checkpoint):
                 result = write(prompt, schema)
                 if isinstance(result, dict) and result.get("text") == "":
                     raise runner.Pause("Writer reported insufficient evidence. Review the partial draft.")
-                accepted = validate(result, section, sections, evidence, goal)
+                accepted = prepare_section(result, section, sections, evidence, goal)
+                if "citations" in accepted:
+                    print("Separated citation groups from narration:", len(accepted["citations"]), flush=True)
                 break
             except ValueError as exc:
                 message = str(exc)[:500] if type(exc) in (ValueError, DuplicateFact) else "Invalid or incomplete JSON"
@@ -233,8 +266,11 @@ def compose(case, state, write, check, checkpoint):
                     data["conflicting_point"] = exc.point[:500]
                 if (isinstance(result, dict) and isinstance(result.get("text"), str)
                         and 0 < len(result["text"]) <= 6000):
-                    data["revision_text"] = result["text"]
-                    message += " Revise revision_text in full. It is not evidence."
+                    if re.search(r"[\[\]]|\be\d+\b", result["text"]):
+                        message += " Redraft from the evidence without inline citations."
+                    else:
+                        data["revision_text"] = result["text"]
+                        message += " Revise revision_text in full. It is not evidence."
                 # Retain format rules, never stale positions or conflicting length instructions.
                 if isinstance(result, dict):
                     for issue in format_issues(result.get("text"), result.get("facts")):

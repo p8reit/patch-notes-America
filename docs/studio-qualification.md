@@ -471,12 +471,23 @@ rules in the current section without carrying over stale character positions.
 The writer sees evidence text keyed by short IDs. The original research
 retains source metadata for the independent review.
 
+Before validating new narration, the private writer separates standalone
+short citations such as `[e12]` or `[e12, e17]` only when every ID occurs
+in the supplied evidence for that section and its returned fact ledger.
+It records the original draft in `original_text` and the source IDs with
+zero-based character offsets in `citations` on that section in shadow.json.
+The cleaned text must pass the same validation as any other section.
+The checker retrieves evidence independently. Review attribution manually
+because a ledger entry alone cannot establish support for a sentence.
+Unknown or unlisted IDs, ambiguous brackets and bare IDs still fail.
+Retries omit rejected text containing inline citations to avoid copying them.
+
 Cross-version recovery requires an unfinished reconstruction without a
 candidate or checker work. The supported accepted sections depend on the
 commit that wrote the checkpoint.
 
 - 4c25810 and ba8f149 require only the cold open.
-- d157221 requires the cold open and opening, in that order.
+- d157221 and ee5eb5a require the cold open and opening, in that order.
 
 Use the printed directory from the paused run in Ubuntu WSL.
 

@@ -135,7 +135,7 @@ def test_combined_provenance_and_detail_review():
     assert c.atoms('Jones says “Cost matters here.”') == ["Cost matters here."]
 
 
-@pytest.mark.parametrize("legacy", [None, shadow.LEGACY_WRITER, shadow.LENGTH_WRITER, shadow.FACT_WRITER])
+@pytest.mark.parametrize("legacy", [None, shadow.LEGACY_WRITER, shadow.LENGTH_WRITER, shadow.FACT_WRITER, shadow.FORMAT_WRITER])
 def test_private_reconstruction_checkpoint(monkeypatch, tmp_path, capsys, legacy):
     import re
     from contextlib import nullcontext
@@ -148,7 +148,7 @@ def test_private_reconstruction_checkpoint(monkeypatch, tmp_path, capsys, legacy
     monkeypatch.setattr(cli, "STATE", tmp_path)
     monkeypatch.setattr(cli, "read_source", lambda _: case)
     calls = []
-    pause_at = 2 if legacy == shadow.FACT_WRITER else 1
+    pause_at = 2 if legacy in (shadow.FACT_WRITER, shadow.FORMAT_WRITER) else 1
 
     def write(prompt, schema):
         data = json.loads(prompt.split("INPUT JSON:\n")[1])
@@ -177,7 +177,12 @@ def test_private_reconstruction_checkpoint(monkeypatch, tmp_path, capsys, legacy
         i = len(calls)
         assert schema["properties"]["facts"]["maxItems"] == 10
         assert all(isinstance(v, str) for v in data["evidence"].values())
-        if section["title"] == "History":
+        if section["title"] == "History" and legacy == shadow.FORMAT_WRITER:
+            if not getattr(write, "unknown", False):
+                write.unknown = True
+                return dict(text="Private [e99999].", facts=[{}])
+            assert "revision_text" not in data and "Redraft from the evidence" in prompt
+        elif section["title"] == "History":
             if not getattr(write, "quote", False):
                 write.quote = True
                 return dict(text="“sample quote”", facts=[{}])
@@ -189,6 +194,8 @@ def test_private_reconstruction_checkpoint(monkeypatch, tmp_path, capsys, legacy
         calls.append(section["title"])
         term = draft.OUTLINE[i][1].split()[0]
         text = term+" "+" ".join(f"private{i}word{j}" for j in range(goal-1))+"."
+        if section["title"] == "History" and legacy == shadow.FORMAT_WRITER:
+            text = text[:-1] + " [" + section["refs"][0] + "]."
         return dict(text=text, facts=[dict(point=term+f" private{i}word0 evidence", source=section["refs"][0])])
 
     monkeypatch.setattr(draft, "generator", lambda _: nullcontext(write))
@@ -214,6 +221,10 @@ def test_private_reconstruction_checkpoint(monkeypatch, tmp_path, capsys, legacy
     assert "private0word0" not in json.dumps(state["rejections"])
     assert state["candidate"]["words"] == 5200
     assert state["finished"] and state["assessment"] and len(calls) == len(draft.OUTLINE)
+    if legacy == shadow.FORMAT_WRITER:
+        history = state["sections"][2]
+        assert history["citations"][0]["sources"] == [history["facts"][0]["source"]]
+        assert "[" in history["original_text"] and "[" not in (folder/"candidate.txt").read_text()
     assert "private0word0" in (folder/"candidate.txt").read_text()
     assert "private0word0" not in capsys.readouterr().out
     assert fingerprint(case["script"]) == case["digest"]
@@ -263,3 +274,30 @@ def test_all_format_errors_are_reported_without_content():
     assert "Got 0 facts" in issues[0]
     assert all("near character" in issue for issue in issues[1:])
     assert not any(word in str(issues) for word in ("Private", "secret", "e123"))
+
+
+def citation_section(text, refs=("e1", "e2")):
+    facts = [dict(point="Plastic absorbs water", source="e1"),
+             dict(point="Water affects plastic", source="e2")]
+    return shadow.draft.prepare_section(
+        dict(text=text, facts=facts), dict(title="Water", refs=refs), [],
+        {k: dict(text="Plastic can absorb water.") for k in ("e1", "e2", "e3")}, 5)
+
+
+def test_citation_provenance_and_spoken_validation():
+    raw = "Plastic absorbs water [e1, e2] in humidity [e1]."
+    section = citation_section(raw)
+    assert section["text"] == "Plastic absorbs water in humidity."
+    assert section["original_text"] == raw
+    assert section["citations"] == [dict(offset=raw.index("["), sources=["e1", "e2"]),
+                                    dict(offset=raw.rindex("["), sources=["e1"])]
+    with pytest.raises(ValueError, match="numbers absent"):
+        citation_section("Plastic absorbs water in 2001 [e1].")
+    with pytest.raises(ValueError, match="Got 4 words"):
+        citation_section("Plastic absorbs water today [e1].")
+
+
+@pytest.mark.parametrize("marker", ["[e3]", "[e1, e3]", "[e99]", "[stage]", "[e1](url)", "e1", "[e1][e2]"])
+def test_unknown_or_ambiguous_citations_still_block(marker):
+    with pytest.raises(ValueError):
+        citation_section(f"Plastic absorbs water in humidity {marker}.", ("e1", "e2", "e3"))
