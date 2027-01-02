@@ -3,6 +3,7 @@ import base64
 import copy
 import json
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -267,7 +268,7 @@ def test_video_export_freezes_project_and_does_not_block_audio(studio, monkeypat
 
 def test_subprocess_cancellation_terminates_renderer(tmp_path):
     async def run():
-        task = asyncio.create_task(video.command(["/workspace/.venvs/patch-notes-America/bin/python", "-c", "import time;time.sleep(60)"], tmp_path))
+        task = asyncio.create_task(video.command([sys.executable, "-c", "import time;time.sleep(60)"], tmp_path))
         await asyncio.sleep(.05)
         task.cancel()
         with pytest.raises(asyncio.CancelledError):
